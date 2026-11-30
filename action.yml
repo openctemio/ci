@@ -84,6 +84,9 @@ inputs:
   verify-signature:
     description: 'Verify the image signature (cosign keyless) and run it by digest'
     default: 'true'
+  code-snippets:
+    description: 'false sends SAST and IaC results without their code (only the hash of the flagged lines); empty keeps the default, which sends the flagged lines and five lines around them with credentials masked. Sets OPENCTEM_CODE_SNIPPETS in the scanner container'
+    default: ''
   ca-bundle:
     description: 'Self-hosted runners with a private CA: a PEM file in the workspace with every CA the scan must trust (the public roots and your own); mounted read-only for the scanners and the upload'
     default: ''
@@ -135,6 +138,7 @@ runs:
         INPUT_SCANNER_IMAGE: ${{ inputs.scanner-image }}
         INPUT_VERIFY_SIGNATURE: ${{ inputs.verify-signature }}
         INPUT_CA_BUNDLE: ${{ inputs.ca-bundle }}
+        INPUT_CODE_SNIPPETS: ${{ inputs.code-snippets }}
         ACTION_REF: ${{ github.action_ref }}
         OPENCTEM_API_URL: ${{ inputs.api-url }}
         OPENCTEM_TENANT_ID: ${{ inputs.tenant-id }}

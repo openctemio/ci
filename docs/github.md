@@ -99,6 +99,7 @@ Inputs of the action only:
 | `skip-gate` | `false` | with `aggregate`: do not run the gate here (a later job runs `command: gate`) |
 | `command` | `scan` | `scan`, or `gate` (judge the status files of earlier capability jobs in `status-dir`) |
 | `status-dir` | | `command: gate`: directory, relative to the workspace, holding the `*.status.json` files |
+| `code-snippets` | | `false` sends SAST and IaC results without their code (only the hash of the flagged lines); empty keeps the default, which sends the flagged lines and five lines around them with credentials masked. Sets `OPENCTEM_CODE_SNIPPETS` in the scanner container |
 | `ca-bundle` | | self-hosted runners with a private CA: a PEM file in the workspace with every CA the scan must trust ([below](#self-hosted-runners-proxy-and-private-ca)) |
 
 Outputs of the action: `exit-code` (0 pass, 1 gate failed, 2 a scan cannot

@@ -141,6 +141,10 @@ mapfile -t net_args < <(proxy_env_args)
 ca_args=()
 ca_out="$(ca_bundle_args "${GITHUB_WORKSPACE}" "$ca_bundle_in")" || die "ca-bundle must be a file in the workspace (a relative path without '..')"
 [ -z "$ca_out" ] || mapfile -t ca_args <<<"$ca_out"
+# code-snippets reaches the scanner as OPENCTEM_CODE_SNIPPETS (empty: default).
+snippet_args=()
+snippet_out="$(code_snippets_args "${INPUT_CODE_SNIPPETS:-}")" || die "code-snippets must be true or false"
+[ -z "$snippet_out" ] || mapfile -t snippet_args <<<"$snippet_out"
 
 run_ci() {
   local image="$1"
@@ -156,7 +160,7 @@ run_ci() {
     -e GITHUB_EVENT_NAME -e GITHUB_SERVER_URL -e GITHUB_EVENT_PATH=/github/event.json \
     -e GITHUB_WORKSPACE=/src -e GITHUB_STEP_SUMMARY=/github/summary \
     -e OPENCTEM_FAIL_ON="$fail_on" -e OPENCTEM_DIFF="$diff_in" -e OPENCTEM_SAST_RULES="$sast_rules" \
-    "${report_env[@]}" "${net_args[@]}" "${ca_args[@]}" \
+    "${report_env[@]}" "${net_args[@]}" "${ca_args[@]}" "${snippet_args[@]}" \
     "$image" "$@"
 }
 

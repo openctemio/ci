@@ -51,6 +51,10 @@ on:
         description: 'Local gate threshold, used when the platform gate cannot decide'
         type: string
         default: ''
+      code-snippets:
+        description: 'false sends SAST and IaC results without their code (only the hash of the flagged lines); empty keeps the default (code is sent)'
+        type: string
+        default: ''
       diff:
         description: 'sast on a pull request: auto (only findings new since the merge base) or off (full scan)'
         type: string
@@ -163,6 +167,7 @@ jobs:
           oidc-audience: ${{ inputs.oidc-audience }}
           fail-on: ${{ inputs.fail-on }}
           diff: ${{ inputs.diff }}
+          code-snippets: ${{ inputs.code-snippets }}
           upload-sarif: ${{ inputs.upload-sarif }}
           image-tag: ${{ needs.plan.outputs.tag }}
           scanner-image: ${{ inputs.scanner-image }}

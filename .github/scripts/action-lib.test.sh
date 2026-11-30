@@ -41,6 +41,20 @@ check "proxy args by name" "$got" "-e HTTPS_PROXY -e no_proxy "
 got="$( (unset HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy; proxy_env_args) | tr '\n' ' ')"
 check "no proxy, no args" "$got" ""
 
+# code-snippets reaches the scanner as OPENCTEM_CODE_SNIPPETS, only when set.
+check "snippets default" "$(code_snippets_args "")" ""
+check "snippets false" "$(code_snippets_args false | tr '\n' ' ')" "-e OPENCTEM_CODE_SNIPPETS=false "
+check "snippets true" "$(code_snippets_args true | tr '\n' ' ')" "-e OPENCTEM_CODE_SNIPPETS=true "
+rc=0; code_snippets_args maybe >/dev/null 2>&1 || rc=$?
+check "snippets refuses other values" "$rc" 1
+
+# The action script and action.yml pass the input on to the scanner container.
+root="$(dirname "$(dirname "$lib")")"
+rc=0; grep -q '"${snippet_args\[@\]}"' "$root/scripts/github-action.sh" || rc=1
+check "run_ci passes snippet_args" "$rc" 0
+rc=0; grep -q 'INPUT_CODE_SNIPPETS: ${{ inputs.code-snippets }}' "$root/action.yml" || rc=1
+check "action.yml maps code-snippets" "$rc" 0
+
 # CA bundle: a file in the workspace, mounted read-only.
 ws="$(mktemp -d)"
 mkdir -p "$ws/certs"; echo pem > "$ws/certs/ca.pem"
