@@ -6,7 +6,7 @@ name: Images
 # - pull requests: build and smoke-test every image, push nothing;
 # - main (and a weekly rebuild, for base-image fixes): publish `edge` and
 #   `sha-<commit>`;
-# - a v* tag: publish `vX.Y.Z` and `vX`.
+# - a v* tag: publish `vX.Y.Z` and `vX`, then create the GitHub Release.
 #
 # Every published image is signed with cosign, keyless (Sigstore): the
 # certificate names this workflow in openctemio/ci. Each platform image
@@ -348,3 +348,29 @@ jobs:
             n=$((n + 1))
           done < images.lock
           [ "$n" = 5 ] || { echo "::error::images.lock must list the five images"; exit 1; }
+
+  # The GitHub Release for the tag. The OpenCTEM release feed and the release
+  # train read the repository's releases list, so a tag with no release is
+  # never announced. It runs only for a vX.Y.Z tag, and only after the release
+  # job (checks, signing, tags moved) succeeded. Idempotent; the notes are the
+  # changelog.d fragments the tag adds. contents: write is held by this job
+  # alone and it runs no image or third-party action.
+  github-release:
+    name: GitHub Release
+    needs: [prepare, release]
+    if: needs.prepare.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.version }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: bash scripts/create-release.sh
