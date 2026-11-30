@@ -50,11 +50,13 @@ check "snippets refuses other values" "$rc" 1
 
 # The action script and action.yml pass the input on to the scanner container.
 root="$(dirname "$(dirname "$lib")")"
+rc=0
 # shellcheck disable=SC2016
-rc=0; grep -q '"${snippet_args\[@\]}"' "$root/scripts/github-action.sh" || rc=1
+grep -q '"${snippet_args\[@\]}"' "$root/scripts/github-action.sh" || rc=1
 check "run_ci passes snippet_args" "$rc" 0
+rc=0
 # shellcheck disable=SC2016
-rc=0; grep -q 'INPUT_CODE_SNIPPETS: ${{ inputs.code-snippets }}' "$root/action.yml" || rc=1
+grep -q 'INPUT_CODE_SNIPPETS: ${{ inputs.code-snippets }}' "$root/action.yml" || rc=1
 check "action.yml maps code-snippets" "$rc" 0
 
 # CA bundle: a file in the workspace, mounted read-only.
