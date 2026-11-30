@@ -42,7 +42,8 @@ cp "` + fixture + `" "$out"
 // The platform says result 0 is a known false positive: the job leaves it out
 // of its SARIF, its merge request report and its summary, keeps it in the
 // CTIS record, and says how many it left out. Every SAST result goes up with
-// the hash of its code, never the code.
+// the hash of its code and, read from the checked-out tree, the code and the
+// lines around it (semgrep without a login gives only a placeholder).
 func TestScanLeavesKnownFalsePositivesOutOfItsOutput(t *testing.T) {
 	h := setupSAST(t)
 	h.p.known = `[{"index":0,"decision":"false_positive","finding_id":"f-1"}]`
@@ -76,7 +77,9 @@ func TestScanLeavesKnownFalsePositivesOutOfItsOutput(t *testing.T) {
 			RuleID   string            `json:"rule_id"`
 			Partial  map[string]string `json:"partial_fingerprints"`
 			Location struct {
-				Snippet string `json:"snippet"`
+				Snippet          string `json:"snippet"`
+				ContextSnippet   string `json:"context_snippet"`
+				ContextStartLine int    `json:"context_start_line"`
 			} `json:"location"`
 		} `json:"findings"`
 	}
@@ -90,9 +93,36 @@ func TestScanLeavesKnownFalsePositivesOutOfItsOutput(t *testing.T) {
 		if len(f.Partial["snippetHash/v1"]) != 32 {
 			t.Errorf("%s: no code hash: %v", f.RuleID, f.Partial)
 		}
-		if strings.Contains(f.Location.Snippet, "os.system") || strings.Contains(f.Location.Snippet, "hashlib") {
-			t.Errorf("%s: the source code was uploaded", f.RuleID)
+		want := map[string]string{"py.cmdi": "    os.system(cmd)", "py.md5": "    return hashlib.md5(cmd).hexdigest()"}[f.RuleID]
+		if f.Location.Snippet != want {
+			t.Errorf("%s: snippet %q, want %q", f.RuleID, f.Location.Snippet, want)
 		}
+		// Five lines above the flagged one (line 5 and line 7), to the end of the file.
+		if from := map[string]int{"py.cmdi": 1, "py.md5": 2}[f.RuleID]; f.Location.ContextStartLine != from || !strings.Contains(f.Location.ContextSnippet, "def run(cmd):") {
+			t.Errorf("%s: context from %d: %q", f.RuleID, f.Location.ContextStartLine, f.Location.ContextSnippet)
+		}
+	}
+}
+
+// OPENCTEM_CODE_SNIPPETS=false: only the hash of the flagged lines leaves
+// the job, never the code.
+func TestScanCodeSnippetsOff(t *testing.T) {
+	h := setupSAST(t)
+	h.env[envCodeSnippets] = "false"
+	h.p.verdict = "pass"
+	code, stdout, stderr := h.run("scan", "--capability", "sast")
+	if code != 0 {
+		t.Fatalf("exit %d\n%s\n%s", code, stdout, stderr)
+	}
+	if len(h.p.uploads) != 1 {
+		t.Fatalf("uploads: %d", len(h.p.uploads))
+	}
+	body := string(h.p.uploads[0])
+	if strings.Contains(body, "os.system") || strings.Contains(body, "hashlib") || strings.Contains(body, "def run") {
+		t.Fatalf("the source code was uploaded: %s", body)
+	}
+	if !strings.Contains(body, "snippetHash/v1") {
+		t.Fatal("no code hash")
 	}
 }
 

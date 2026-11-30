@@ -20,6 +20,7 @@ CI job ── checkout ──▶ openctem-ci scan --capability sast
                          │ 5. scope: one repository asset (canonical form; the scanned image as a
                          │    container_image asset when its digest is known), repository-relative paths;
                          │    sast: the hash of each result's flagged lines (snippetHash/v1)
+                         │    sast, iac: the flagged lines and five lines around each location
                          │    secrets: ctis-fp/2 fingerprint over an HMAC-SHA256 of each raw secret
                          │    under the run's key (the importer's SecretKey; no key, no fingerprint)
                          │ 6. redact: mask secrets everywhere, then check every output
@@ -70,7 +71,18 @@ OpenCTEM is not shown again:
   from the checked-out tree through an `os.Root` (never outside it), so the
   platform keys it on its code, not its line. Code inserted above a false
   positive keeps it one; editing the flagged code makes a new finding that is
-  judged again. Only the hash leaves the job.
+  judged again.
+- Code: a SAST or IaC result goes up with the lines it flags and five lines
+  around them, for the finding, its related locations and each data flow
+  step, read from the checked-out tree through the same `os.Root`
+  (ctis/v2/codesnippet). Semgrep without a login writes "requires login"
+  instead of the matched lines; the finding still shows its code. Caps: 20
+  flagged lines and 4 KB, 40 lines and 6 KB of context, lines up to 1 KB, files
+  up to 16 MB; a binary or over-long line gives no code. Credentials in the
+  code and every raw secret of the run are masked; a secret finding is never
+  read. Code the tool gave is kept; the lines around it are added only when
+  the file holds that code. The key stays the hash of the unmasked lines.
+  `OPENCTEM_CODE_SNIPPETS=false` sends only the hash.
 - Without the platform (`--no-push`, a fork, an upload failure) nothing is
   hidden: the job cannot know.
 - Taint traces: sast runs with `--dataflow-traces`. A taint result goes up with

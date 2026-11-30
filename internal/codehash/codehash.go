@@ -3,7 +3,8 @@
 // placeholder). OpenCTEM keys a SAST finding on the rule, the path and this
 // hash, not on its line: a finding marked a false positive stays one when
 // code above it moves, and becomes a new finding when the flagged code
-// itself changes. Only the hash leaves the job, never the source.
+// itself changes. The hash is of the code as the file holds it, before
+// credentials are masked in the code the job shows (ctis/v2/codesnippet).
 package codehash
 
 import (

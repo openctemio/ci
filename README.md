@@ -75,6 +75,7 @@ Refused or failing uploads: see [troubleshooting](docs/troubleshooting.md).
 | `OPENCTEM_ENFORCE` | `false` lets a job that sets `OPENCTEM_TENANT_ID` but cannot report (no OIDC token, no API URL) run as a scan only, with a warning; by default such a job fails with exit 2 and the fix |
 | `OPENCTEM_UPLOAD_TIMEOUT` | time limit of one results upload, 10s to 1h (default `5m`; it also bounds the wait for the platform to apply an upload, see [architecture](docs/architecture.md#asynchronous-uploads)); reports of 4 KiB and more are sent gzip-compressed, and a report over 24 MiB or 10 000 findings goes up in parts ([architecture](docs/architecture.md#large-reports)) |
 | `OPENCTEM_GATE_WAIT` | how long the verdict request waits for the platform to finish applying the run's uploads (a Go duration or seconds, `0` to `60m`, default `10m`; `0` asks once) |
+| `OPENCTEM_CODE_SNIPPETS` | `false` sends SAST and IaC results without their code (only the hash of the flagged lines); by default each result carries the flagged lines and five lines around them, read from the checked-out tree with credentials masked ([architecture](docs/architecture.md)) |
 
 Without `OPENCTEM_TENANT_ID`, or in a fork pull request, the scan runs in
 scan-only mode: files and the local gate (`--fail-on`), no upload. A job that
