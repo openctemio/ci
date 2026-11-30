@@ -12,7 +12,7 @@
 # scripts/pin-images.sh); Bitbucket runs the script inside it.
 
 image:
-  name: ghcr.io/openctemio/ci:v0.4.0@sha256:e75ea43f85bc066a8735857ac58534fef0670b5c1e7862e9115267f8d611b449
+  name: ghcr.io/openctemio/ci:v0.5.0@sha256:39d672c6b7a7553693216e43bc917e1db745c8626f5adb73aebeeece6f37edd9
   run-as-user: 1001
 
 options:
