@@ -373,6 +373,17 @@ func (s *scanJob) convert(ctx context.Context, res *scanner.Result, secretKey []
 			s.logf("[%s] %s is not applied: its %d pattern(s) go to OpenCTEM as requests", s.c.Name, claims.IgnoreFile, n)
 		}
 	}
+	// SAST and IaC: the flagged lines and five lines around every location
+	// (the finding, its related locations, each data flow step), read from
+	// the checked-out tree so the finding shows its code. After codehash:
+	// the key stays the hash of the unmasked code.
+	if codeSnippets(s.c.Name, s.e.getenv) && s.info.Workspace != "" {
+		if st, err := fillCode(r, s.info.Workspace, known); err != nil {
+			s.warnf("[%s] the code of the results is not shown: %s", s.c.Name, platform.Sanitize(err.Error()))
+		} else {
+			s.logCode(st)
+		}
+	}
 
 	if r.Tool == nil {
 		r.Tool = &ctis.Tool{Name: res.Tool}
