@@ -20,7 +20,7 @@ pr:
     include: ['*']
 
 variables:
-  OPENCTEM_IMAGE: ghcr.io/openctemio/ci:v0.5.0@sha256:39d672c6b7a7553693216e43bc917e1db745c8626f5adb73aebeeece6f37edd9
+  OPENCTEM_IMAGE: ghcr.io/openctemio/ci:v0.5.1@sha256:5010ac4e18c0ca85fdeeab7ae69e95e89523f1610c7e6f3f4756896e524ee584
   OPENCTEM_FAIL_ON: high
   OPENCTEM_API_URL:  # e.g. https://openctem.example.com
   OPENCTEM_TENANT_ID:  # your OpenCTEM organization id; empty: scan only
