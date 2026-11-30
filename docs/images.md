@@ -43,6 +43,14 @@ tag's commit. So the pins are refreshed before the tag, never after:
    GitHub Action accepts a `vX.Y.Z` image only with that signature), and
    points `vX.Y.Z` and `vX` at exactly those digests: the templates, the
    examples and the GitHub Action run one binary.
+4. When that succeeded, the same workflow run creates the GitHub Release for
+   the tag (`scripts/create-release.sh`): skipped if the release exists, the
+   notes are the `changelog.d` fragments the tag adds since the previous tag
+   (GitHub generated notes when it adds none), marked latest only when the
+   tag is the highest `vX.Y.Z`, never a draft or a pre-release. The OpenCTEM
+   release feed reads the releases list, so do not create the release by
+   hand; if the workflow failed, fix it and re-run it (the step is safe to
+   repeat). The pin PR of the platform follows the release.
 
 Between steps 1 and 2 the usage references already name the new release
 while the templates still pin the previous one (`images.lock` says which);
