@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/openctemio/contract v1.6.0
-	github.com/openctemio/ctis/v2 v2.0.5-0.20261130065418-2c9da8a8068a
+	github.com/openctemio/ctis/v2 v2.0.5-0.20261130070047-f20c42a89ffd
 	github.com/openctemio/ctis/v2/interop/csaf v0.1.0
 	github.com/openctemio/ctis/v2/interop/cyclonedx v0.1.0
 	github.com/openctemio/ctis/v2/interop/openvex v0.1.0
