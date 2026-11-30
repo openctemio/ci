@@ -33,6 +33,21 @@ proxy_env_args() {
   done
 }
 
+# code_snippets_args <value> prints the docker arguments that pass the
+# code-snippets input to the scanner container as OPENCTEM_CODE_SNIPPETS, or
+# fails (status 1, message on stderr) for a value other than true or false.
+# Empty value: nothing, so the scanner keeps its default (code is sent).
+code_snippets_args() {
+  case "$1" in
+    "") return 0 ;;
+    true | false) printf -- '-e\nOPENCTEM_CODE_SNIPPETS=%s\n' "$1" ;;
+    *)
+      echo "code-snippets must be true or false" >&2
+      return 1
+      ;;
+  esac
+}
+
 # ca_bundle_args <workspace> <relative path> prints the docker arguments that
 # mount a PEM bundle from the workspace read-only and point the tools at it,
 # or fails (status 1, message on stderr) for a path outside the workspace or
