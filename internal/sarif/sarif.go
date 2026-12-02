@@ -91,6 +91,20 @@ type Result struct {
 	Message             Message           `json:"message"`
 	Locations           []Location        `json:"locations"`
 	PartialFingerprints map[string]string `json:"partialFingerprints,omitempty"`
+	// Suppressions mark a result already decided on OpenCTEM: it stays in
+	// the log, so a code host that tracks alerts shows it as dismissed
+	// rather than fixed.
+	Suppressions []Suppression `json:"suppressions,omitempty"`
+}
+
+// Suppression is a SARIF 2.1.0 suppression: decided outside the code
+// (kind external), accepted, with why. The justification names the decision
+// and, when the platform gives them, the rule that covers the result and a
+// link; it never names a person.
+type Suppression struct {
+	Kind          string `json:"kind"`
+	Status        string `json:"status"`
+	Justification string `json:"justification,omitempty"`
 }
 
 // Location is a file location.
@@ -117,6 +131,9 @@ type Region struct {
 	EndColumn   int `json:"endColumn,omitempty"`
 }
 
+// maxJustification bounds a suppression's justification.
+const maxJustification = 500
+
 // FingerprintKey names the platform fingerprint in partialFingerprints.
 const FingerprintKey = "openctem/v2"
 
@@ -124,6 +141,10 @@ const FingerprintKey = "openctem/v2"
 type Options struct {
 	// Category is the analysis category (the capability short name).
 	Category string
+	// Decided marks results of a single report as suppressed: the
+	// justification by the result's index in that report's findings.
+	// Ignored when several reports are written.
+	Decided map[int]string
 }
 
 // Stats count what was left out.
@@ -131,12 +152,17 @@ type Stats struct {
 	Written    int
 	NoLocation int
 	Truncated  int
+	// Suppressed counts the written results marked as decided.
+	Suppressed int
 }
 
 // FromReports converts reports to one SARIF log, one run per report.
 func FromReports(reports []*ctis.Report, o Options) (*Log, Stats) {
 	log := &Log{Schema: SchemaURI, Version: "2.1.0", Runs: []Run{}}
 	var st Stats
+	if len(reports) != 1 {
+		o.Decided = nil
+	}
 	for _, r := range reports {
 		if r == nil {
 			continue
@@ -185,6 +211,10 @@ func run(r *ctis.Report, o Options, st *Stats) Run {
 			Locations: []Location{*loc}}
 		if f.Fingerprint != "" {
 			res.PartialFingerprints = map[string]string{FingerprintKey: f.Fingerprint}
+		}
+		if why, ok := o.Decided[i]; ok {
+			res.Suppressions = []Suppression{{Kind: "external", Status: "accepted", Justification: truncate(why, maxJustification)}}
+			st.Suppressed++
 		}
 		out.Results = append(out.Results, res)
 		st.Written++

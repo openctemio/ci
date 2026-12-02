@@ -25,7 +25,7 @@ CI job ── checkout ──▶ openctem-ci scan --capability sast
                          │    under the run's key (the importer's SecretKey; no key, no fingerprint)
                          │ 6. redact: mask secrets everywhere, then check every output
                          │ 7. exchange the job's OIDC token for a run token, upload every result
-                         │ 8. leave out the results the platform says are already decided,
+                         │ 8. mark the results the platform says are already decided (suppressed in SARIF, left out of the counts),
                          │    write SARIF / GitLab report / CTIS / status file
                          └ 9. ask the platform gate for the verdict (or the local gate)
 ```
@@ -60,10 +60,22 @@ A false positive, duplicate, accepted risk or approved exception decided in
 OpenCTEM is not shown again:
 
 - The job uploads **every** result. The upload answers with `known`, the
-  indexes of the results that already carry a decision. The job leaves those
-  out of its summary, its SARIF (code scanning alerts) and its merge request
-  report, and logs how many it left out and why. The CTIS file keeps every
-  result.
+  indexes of the results that already carry a decision. The job:
+  - keeps them in its SARIF, each marked with a SARIF suppression (`kind:
+    external`, `status: accepted`, justification `Decided in OpenCTEM:
+    <decision>`, the rule that covers it and a link when the platform gives
+    them). A code host that tracks alerts shows them as dismissed, not as
+    fixed, so their history stays;
+  - leaves them out of its counts, its local gate and its merge request
+    report (that format has no dismissed state);
+  - lists them in a collapsed "Hidden by decision" section of the step
+    summary (rule, place, decision, link), at most 50 rows;
+  - logs how many it left out and why.
+  No text the job writes names a person: only the decision, a rule name and
+  a link. Rule ids and paths written into the summary are cut and cleaned of
+  table, HTML and link syntax; a link is kept only when it is an absolute
+  `https` URL without credentials. The CTIS file keeps every result. When the
+  upload failed, nothing is known and nothing is marked.
 - The platform decides, the job only displays: the gate does not count a
   decided finding whatever the job shows, and a job that hides more than it
   was told changes nothing in the verdict.

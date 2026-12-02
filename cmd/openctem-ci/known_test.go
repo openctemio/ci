@@ -39,14 +39,22 @@ cp "` + fixture + `" "$out"
 	return h
 }
 
-// The platform says result 0 is a known false positive: the job leaves it out
-// of its SARIF, its merge request report and its summary, keeps it in the
-// CTIS record, and says how many it left out. Every SAST result goes up with
-// the hash of its code and, read from the checked-out tree, the code and the
-// lines around it (semgrep without a login gives only a placeholder).
-func TestScanLeavesKnownFalsePositivesOutOfItsOutput(t *testing.T) {
+// The platform says result 0 is a known false positive: the job keeps it in
+// its SARIF marked suppressed (external, accepted, with the decision and the
+// link, never a person), leaves it out of its merge request report and its
+// counts, lists it in a collapsed "Hidden by decision" step summary section,
+// keeps it in the CTIS record, and says how many it left out. Every SAST
+// result goes up with the hash of its code and, read from the checked-out
+// tree, the code and the lines around it (semgrep without a login gives only
+// a placeholder).
+func TestScanMarksKnownFalsePositivesSuppressed(t *testing.T) {
 	h := setupSAST(t)
-	h.p.known = `[{"index":0,"decision":"false_positive","finding_id":"f-1"}]`
+	summary := filepath.Join(t.TempDir(), "summary.md")
+	if err := os.WriteFile(summary, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.env["GITHUB_STEP_SUMMARY"] = summary
+	h.p.known = `[{"index":0,"decision":"false_positive","finding_id":"f-1","url":"https://console.example/findings/f-1"}]`
 	h.p.verdict = "pass"
 	code, stdout, stderr := h.run("scan", "--capability", "sast",
 		"--sarif", filepath.Join(h.out, "s.sarif"), "--gitlab-report", filepath.Join(h.out, "gl.json"),
@@ -54,17 +62,50 @@ func TestScanLeavesKnownFalsePositivesOutOfItsOutput(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d\n%s\n%s", code, stdout, stderr)
 	}
-	if !strings.Contains(stdout, "1 result(s) already decided on OpenCTEM are left out of this output (1 false positive)") {
+	if !strings.Contains(stdout, "1 result(s) already decided on OpenCTEM are not counted here (1 false positive)") {
 		t.Fatalf("no hidden count in the log:\n%s", stdout)
 	}
 	if !strings.Contains(stdout, "[sast] 1 finding(s)") {
 		t.Fatalf("summary still counts the known result:\n%s", stdout)
 	}
-	for _, name := range []string{"s.sarif", "gl.json"} {
-		body := h.file(name)
-		if strings.Contains(body, "py.cmdi") || !strings.Contains(body, "py.md5") {
-			t.Errorf("%s: the known false positive is shown or the open result is missing", name)
+	if body := h.file("gl.json"); strings.Contains(body, "py.cmdi") || !strings.Contains(body, "py.md5") {
+		t.Error("gl.json: the known false positive is shown or the open result is missing")
+	}
+	var log struct {
+		Runs []struct {
+			Results []struct {
+				RuleID       string `json:"ruleId"`
+				Suppressions []struct {
+					Kind, Status, Justification string
+				} `json:"suppressions"`
+			} `json:"results"`
+		} `json:"runs"`
+	}
+	if err := json.Unmarshal([]byte(h.file("s.sarif")), &log); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]int{}
+	for _, r := range log.Runs[0].Results {
+		got[r.RuleID] = len(r.Suppressions)
+		if r.RuleID != "py.cmdi" {
+			continue
 		}
+		sp := r.Suppressions[0]
+		if sp.Kind != "external" || sp.Status != "accepted" ||
+			sp.Justification != "Decided in OpenCTEM: Not a real issue https://console.example/findings/f-1" {
+			t.Errorf("suppression: %+v", sp)
+		}
+	}
+	if len(got) != 2 || got["py.cmdi"] != 1 || got["py.md5"] != 0 {
+		t.Fatalf("SARIF must keep both results and mark only the decided one: %v", got)
+	}
+	sum, err := os.ReadFile(summary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := string(sum); !strings.Contains(s, "<details><summary>Hidden by decision: 1 (not a real issue 1)</summary>") ||
+		!strings.Contains(s, "| `py.cmdi` | `app/run.py:5` | [Not a real issue](https://console.example/findings/f-1) |") {
+		t.Fatalf("step summary:\n%s", s)
 	}
 	if ctisFile := h.file("r.json"); !strings.Contains(ctisFile, "py.cmdi") {
 		t.Error("the CTIS record dropped a result")

@@ -225,13 +225,18 @@ func (s *scanJob) run(ctx context.Context) int {
 		return s.failPartial(ctx, report, toolErr)
 	}
 	shown := report
+	var (
+		decided map[int]string
+		up      *platform.UploadResult
+	)
 	if s.pr != nil {
-		up, err := s.pr.Upload(ctx, report)
+		var err error
+		up, err = s.pr.Upload(ctx, report)
 		if err != nil {
 			s.warnf("the results could not be uploaded to OpenCTEM: %v", err)
 			s.status.Tally = gate.TallyReport(report)
 			s.printSummary(report)
-			if err := s.writeOutputs(report, ctisJSON, known, start); err != nil {
+			if err := s.writeOutputs(report, report, nil, ctisJSON, known, start); err != nil {
 				return s.fail(ctx, err)
 			}
 			s.status.Error = "upload failed"
@@ -261,15 +266,19 @@ func (s *scanJob) run(ctx context.Context) int {
 		var hidden map[string]int
 		shown, hidden = withoutKnown(report, up.Known)
 		if n := len(report.Findings) - len(shown.Findings); n > 0 {
-			s.logf("[%s] %d result(s) already decided on OpenCTEM are left out of this output (%s); the platform still records them",
+			s.logf("[%s] %d result(s) already decided on OpenCTEM are not counted here (%s): SARIF marks them suppressed, the merge request report leaves them out, and the platform still records them",
 				s.c.Name, n, decisionCounts(hidden))
 		}
+		decided = decidedJustifications(report, up.Known)
 	}
-	// The local tally, the summary, SARIF and the merge request report show
-	// what still needs a decision. The CTIS file keeps every result.
+	// The local tally, the summary and the merge request report show what
+	// still needs a decision. SARIF keeps every result and marks the decided
+	// ones suppressed, so a code host shows them as dismissed, not fixed. The
+	// CTIS file keeps every result.
 	s.status.Tally = gate.TallyReport(shown)
 	s.printSummary(shown)
-	if err := s.writeOutputs(shown, ctisJSON, known, start); err != nil {
+	s.printHidden(report, up)
+	if err := s.writeOutputs(report, shown, decided, ctisJSON, known, start); err != nil {
 		return s.fail(ctx, err)
 	}
 	s.status.OK = true
@@ -421,7 +430,11 @@ func (s *scanJob) convert(ctx context.Context, res *scanner.Result, secretKey []
 	return r, nil
 }
 
-func (s *scanJob) writeOutputs(report *ctis.Report, ctisJSON []byte, known []string, start time.Time) error {
+// writeOutputs writes the job's files: the CTIS file (every result, as
+// uploaded), SARIF (every result of report, those in decided marked
+// suppressed with their justification) and the merge request report (shown:
+// what still needs a decision; its format has no dismissed state).
+func (s *scanJob) writeOutputs(report, shown *ctis.Report, decided map[int]string, ctisJSON []byte, known []string, start time.Time) error {
 	write := func(path string, data []byte) error {
 		if err := redact.Check(data, known); err != nil {
 			return err
@@ -443,7 +456,7 @@ func (s *scanJob) writeOutputs(report *ctis.Report, ctisJSON []byte, known []str
 		}
 	}
 	if s.f.sarifOut != "" {
-		log, st := sarif.FromReports([]*ctis.Report{report}, sarif.Options{Category: s.c.Name})
+		log, st := sarif.FromReports([]*ctis.Report{report}, sarif.Options{Category: s.c.Name, Decided: decided})
 		data, err := log.Marshal()
 		if err != nil {
 			return err
@@ -456,7 +469,7 @@ func (s *scanJob) writeOutputs(report *ctis.Report, ctisJSON []byte, known []str
 		}
 	}
 	if s.f.gitlabOut != "" {
-		gr, _, err := gitlab.FromReport(report, gitlab.Options{Type: s.c.GitLabReport, AnalyzerVersion: Version,
+		gr, _, err := gitlab.FromReport(shown, gitlab.Options{Type: s.c.GitLabReport, AnalyzerVersion: Version,
 			Commit: s.info.Commit, Image: strings.TrimSpace(s.f.image), OperatingSystem: operatingSystem(report),
 			Start: start, End: time.Now()})
 		if err != nil {
