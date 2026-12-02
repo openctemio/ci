@@ -15,7 +15,8 @@ CI job ── checkout ──▶ openctem-ci scan --capability sast
                          │    on a pull/merge request sast is diff-aware (opengrep --baseline-commit
                          │    at the merge base) and secrets scans only the change's commits
                          │    (betterleaks git --log-opts=<base>..HEAD) when the history is there,
-                         │    else a full scan
+                         │    else a full scan; a scan at the merge base goes up as
+                         │    coverage_type: incremental (it lists only what the change added)
                          │ 4. convert its native output to CTIS (ctis/v2/importer)
                          │ 5. scope: one repository asset (canonical form; the scanned image as a
                          │    container_image asset when its digest is known), repository-relative paths;
