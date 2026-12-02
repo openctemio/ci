@@ -211,6 +211,7 @@ func (s *scanJob) run(ctx context.Context) int {
 		}
 		return s.fail(ctx, err)
 	}
+	markIncremental(report, baseline)
 	if toolErr != nil {
 		markPartial(report, errorClass(toolErr))
 	}
@@ -769,5 +770,16 @@ func setTarget(r *ctis.Report, state ctis.TargetState, class ctis.TargetClass) {
 			t.Cause = ctis.TargetCauseSensor
 		}
 		r.Metadata.Targets = append(r.Metadata.Targets, t)
+	}
+}
+
+// markIncremental marks a report incremental when its scan ran against a
+// merge base (baseline is a commit id): it reports only what the change
+// added, never the whole repository, so the platform neither takes its order
+// of identical snippets for the file's (twin snippets) nor resolves what it
+// did not report. Any other report keeps its coverage.
+func markIncremental(r *ctis.Report, baseline string) {
+	if r != nil && scanner.CommitID(baseline) {
+		r.Metadata.CoverageType = ctis.CoverageIncremental
 	}
 }

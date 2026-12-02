@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/openctemio/ctis/v2"
+
 	"github.com/openctemio/ci/internal/ciinfo"
 )
 
@@ -98,4 +100,28 @@ func TestRunGitWithTrustedCheckout(t *testing.T) {
 	if out, err := runGit(context.Background(), dir, "rev-parse", "HEAD"); err != nil || len(out) != 40 {
 		t.Fatalf("rev-parse: %q %v", out, err)
 	}
+}
+
+// A scan against a merge base is incremental, whatever coverage the report
+// had (a default-branch report would otherwise be full); without a baseline
+// the coverage stays.
+func TestMarkIncremental(t *testing.T) {
+	base := strings.Repeat("a", 40)
+	for name, c := range map[string]struct {
+		before   ctis.CoverageType
+		baseline string
+		want     ctis.CoverageType
+	}{
+		"pull request":           {ctis.CoveragePartial, base, ctis.CoverageIncremental},
+		"never full with a base": {ctis.CoverageFull, base, ctis.CoverageIncremental},
+		"no base":                {ctis.CoverageFull, "", ctis.CoverageFull},
+		"not a commit id":        {ctis.CoveragePartial, "main", ctis.CoveragePartial},
+	} {
+		r := &ctis.Report{Metadata: ctis.ReportMetadata{CoverageType: c.before}}
+		markIncremental(r, c.baseline)
+		if r.Metadata.CoverageType != c.want {
+			t.Errorf("%s: %q, want %q", name, r.Metadata.CoverageType, c.want)
+		}
+	}
+	markIncremental(nil, base)
 }
