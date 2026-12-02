@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"strings"
 
 	"github.com/openctemio/ctis/v2"
 )
@@ -68,6 +70,12 @@ type Known struct {
 	Index     int    `json:"index"`
 	Decision  string `json:"decision"`
 	FindingID string `json:"finding_id"`
+	// RuleName names the suppression rule that covers the result, when the
+	// platform says (decision suppressed).
+	RuleName string `json:"rule_name,omitempty"`
+	// URL links the finding on OpenCTEM, when the platform gives one (an
+	// https URL only; anything else is dropped).
+	URL string `json:"url,omitempty"`
 }
 
 // ErrReportTooLarge: a report cannot be cut into parts the platform
@@ -406,6 +414,7 @@ func (u *uploadReply) readKnown(dec *json.Decoder, seen map[int]bool) error {
 		}
 		seen[k.Index] = true
 		k.Decision, k.FindingID = cut(k.Decision, maxLabel), cut(k.FindingID, maxLabel)
+		k.RuleName, k.URL = cut(k.RuleName, maxLabel), safeLink(k.URL)
 		u.known = append(u.known, k)
 	}
 	_, err = dec.Token() // ]
@@ -428,4 +437,22 @@ func cut(s string, n int) string {
 		return s[:n]
 	}
 	return s
+}
+
+// maxLink bounds a link the platform gives for a decided result.
+const maxLink = 2048
+
+// safeLink keeps an absolute https URL with a host and no credentials, at
+// most maxLink long; anything else is "". The link is written into SARIF
+// and the step summary, which a code host renders.
+func safeLink(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || len(raw) > maxLink || strings.ContainsAny(raw, " \t\r\n<>\"`|") {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+		return ""
+	}
+	return u.String()
 }

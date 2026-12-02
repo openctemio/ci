@@ -82,3 +82,23 @@ func TestRuleTextComesFromRules(t *testing.T) {
 		t.Fatalf("%+v", rule)
 	}
 }
+
+// A decided result stays in the log, marked suppressed (external,
+// accepted); with several reports the marks are ignored (they name indexes
+// of one report).
+func TestDecidedResultsAreSuppressedNotDropped(t *testing.T) {
+	r := &ctis.Report{Tool: &ctis.Tool{Name: "semgrep"}, Findings: []ctis.Finding{
+		{RuleID: "a", Severity: ctis.SeverityHigh, Location: &ctis.FindingLocation{Path: "a.go", StartLine: 1}},
+		{RuleID: "b", Severity: ctis.SeverityHigh, Location: &ctis.FindingLocation{Path: "b.go", StartLine: 2}},
+	}}
+	log, st := FromReports([]*ctis.Report{r}, Options{Decided: map[int]string{1: "Decided in OpenCTEM: Duplicate"}})
+	res := log.Runs[0].Results
+	if len(res) != 2 || st.Suppressed != 1 || len(res[0].Suppressions) != 0 ||
+		len(res[1].Suppressions) != 1 || res[1].Suppressions[0] != (Suppression{Kind: "external", Status: "accepted", Justification: "Decided in OpenCTEM: Duplicate"}) {
+		t.Fatalf("results %+v stats %+v", res, st)
+	}
+	log, st = FromReports([]*ctis.Report{r, r}, Options{Decided: map[int]string{1: "x"}})
+	if st.Suppressed != 0 || len(log.Runs[1].Results[1].Suppressions) != 0 {
+		t.Fatal("marks applied across several reports")
+	}
+}
