@@ -195,6 +195,35 @@ func TestConvertDefaultBranchFullCoverageNamesTheTarget(t *testing.T) {
 	}
 }
 
+// A whole-repository scan of any pushed branch reports full coverage (the
+// platform decides whether to trust it); a pull request run never does.
+func TestConvertPushedBranchFullCoverage(t *testing.T) {
+	data, err := os.ReadFile("../../testdata/trivy/npm-lockfile.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		branch, pr string
+		want       ctis.CoverageType
+	}{
+		"release branch push": {"release/1.x", "", ctis.CoverageFull},
+		"feature branch push": {"feature/x", "", ctis.CoverageFull},
+		"pull request":        {"feature/x", "12", ctis.CoveragePartial},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := jobFor(t, "sca", "")
+			s.info.Branch, s.info.PullRequest = tc.branch, tc.pr
+			r, err := s.convert(context.Background(), &scanner.Result{Tool: "trivy", Output: data, Format: importer.FormatTrivy}, nil, nil, t.TempDir(), ".")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r.Metadata.CoverageType != tc.want || r.Metadata.Branch.IsDefaultBranch {
+				t.Fatalf("coverage %q default %v", r.Metadata.CoverageType, r.Metadata.Branch.IsDefaultBranch)
+			}
+		})
+	}
+}
+
 // A tool that failed after writing a partial report is a failed target, never
 // a clean one.
 func TestMarkPartialIsAFailedTarget(t *testing.T) {
