@@ -416,12 +416,14 @@ func (s *scanJob) convert(ctx context.Context, res *scanner.Result, secretKey []
 		r.Metadata.Branch = &ctis.BranchInfo{Name: s.info.Branch, CommitSHA: s.info.Commit, BaseBranch: s.info.TargetBranch,
 			IsDefaultBranch: s.info.PullRequest == "" && s.info.DefaultBranch != "" && s.info.Branch == s.info.DefaultBranch}
 	}
-	// Full coverage (which lets the platform resolve findings no longer
-	// reported) only for a whole-repository scan of the default branch;
-	// anything else is partial (fail safe). The repository is the target
-	// that ended done.
+	// Full coverage for a whole-repository scan of a pushed branch (no pull
+	// request); anything else is partial (fail safe), and a scan against a
+	// merge base is marked incremental after (markIncremental). The job says
+	// what it scanned; the platform decides what that proves: it trusts a
+	// full scan only on the default branch or a protected one. The
+	// repository is the target that ended done.
 	r.Metadata.CoverageType = ctis.CoveragePartial
-	if r.Metadata.Branch != nil && r.Metadata.Branch.IsDefaultBranch && targetRel == "." && s.c.Target == capability.TargetRepository {
+	if r.Metadata.Branch != nil && s.info.PullRequest == "" && targetRel == "." && s.c.Target == capability.TargetRepository {
 		r.Metadata.CoverageType = ctis.CoverageFull
 	}
 	setTarget(r, ctis.TargetDone, "")
