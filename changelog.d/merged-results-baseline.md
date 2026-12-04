@@ -1,0 +1,4 @@
+### Fixed: merged results pipelines no longer blame a merge request for the target branch's findings
+
+- In a GitLab merged results or merge train pipeline (`CI_MERGE_REQUEST_EVENT_TYPE` `merged_result` or `merge_train`) the checkout is the merge of the source branch into the target. Diff-aware `sast` compared it with the diff base (where the branch forked), so every finding the target branch gained after the fork was reported, and gated, as new in the merge request; diff-aware `secrets` read the target's later commits as the merge request's. Both now compare with the merge commit's first parent (the target tip, or the train before this merge request), or the merge base with `CI_MERGE_REQUEST_TARGET_BRANCH_SHA`, and scan in full, saying why, when neither is in the clone.
+- Docs: docs/gitlab.md

@@ -125,3 +125,76 @@ func TestMarkIncremental(t *testing.T) {
 	}
 	markIncremental(nil, base)
 }
+
+// A GitLab merged results (or merge train) pipeline compares with what the
+// merge commit merges into, never with the diff base: what the target gained
+// since the branch forked is not new in the merge request.
+func TestBaselineCommitMergedResult(t *testing.T) {
+	ctx := context.Background()
+	diffBase, target, source := strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 40)
+	pr := ciinfo.Info{PullRequest: "7", TargetBranch: "main", Workspace: "/w"}
+	env := func(event string) func(string) string {
+		return func(k string) string {
+			return map[string]string{"CI_MERGE_REQUEST_DIFF_BASE_SHA": diffBase, "CI_MERGE_REQUEST_EVENT_TYPE": event,
+				"CI_MERGE_REQUEST_TARGET_BRANCH_SHA": target, "CI_MERGE_REQUEST_SOURCE_BRANCH_SHA": source}[k]
+		}
+	}
+	merge := fakeGit(map[string]string{"rev-parse --verify --quiet HEAD^2": source, "rev-parse --verify --quiet HEAD^1": target,
+		"cat-file -e " + diffBase + "^{commit}": ""})
+	for _, ev := range []string{"merged_result", "merge_train"} {
+		if sha, note := baselineCommit(ctx, "auto", pr, env(ev), merge); sha != target || !strings.Contains(note, "merged result") {
+			t.Fatalf("%s: %q %q, want the merge commit's first parent", ev, sha, note)
+		}
+	}
+	// The result is not a merge of the source tip (fast-forward): the merge
+	// base with the target tip.
+	ff := fakeGit(map[string]string{"merge-base HEAD " + target: diffBase})
+	if sha, _ := baselineCommit(ctx, "auto", pr, env("merged_result"), ff); sha != diffBase {
+		t.Fatalf("fast-forward result: %q", sha)
+	}
+	// Nothing in the clone: a full scan that says why, never the diff base.
+	if sha, note := baselineCommit(ctx, "auto", pr, env("merged_result"), fakeGit(map[string]string{"cat-file -e " + diffBase + "^{commit}": ""})); sha != "" || !strings.Contains(note, "GIT_DEPTH") {
+		t.Fatalf("no target in the clone: %q %q", sha, note)
+	}
+	// A detached merge request pipeline keeps the diff base.
+	if sha, _ := baselineCommit(ctx, "auto", pr, env("detached"), merge); sha != diffBase {
+		t.Fatalf("detached: %q", sha)
+	}
+}
+
+// End to end on a real repository: the merged result's findings baseline is
+// the target tip, so a commit the target gained after the fork is not in the
+// range a secrets scan reads.
+func TestMergedResultBaseRealGit(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	dir := t.TempDir()
+	g := func(args ...string) string {
+		t.Helper()
+		out, err := runGit(context.Background(), dir, append([]string{"-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"}, args...)...)
+		if err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+		return out
+	}
+	g("init", "-q", "-b", "main")
+	g("commit", "-q", "--allow-empty", "-m", "base")
+	base := g("rev-parse", "HEAD")
+	g("checkout", "-q", "-b", "feature")
+	g("commit", "-q", "--allow-empty", "-m", "feature")
+	src := g("rev-parse", "HEAD")
+	g("checkout", "-q", "main")
+	g("commit", "-q", "--allow-empty", "-m", "main after the fork")
+	tgt := g("rev-parse", "HEAD")
+	g("checkout", "-q", "--detach", "main")
+	g("merge", "-q", "--no-ff", "-m", "merge", "feature")
+	getenv := func(k string) string {
+		return map[string]string{"CI_MERGE_REQUEST_EVENT_TYPE": "merged_result", "CI_MERGE_REQUEST_SOURCE_BRANCH_SHA": src,
+			"CI_MERGE_REQUEST_TARGET_BRANCH_SHA": tgt, "CI_MERGE_REQUEST_DIFF_BASE_SHA": base}[k]
+	}
+	sha, note := baselineCommit(context.Background(), "auto", ciinfo.Info{PullRequest: "1", TargetBranch: "main", Workspace: dir}, getenv, runGit)
+	if sha != tgt {
+		t.Fatalf("baseline %q (%s), want the target tip %q", sha, note, tgt)
+	}
+}
