@@ -1,7 +1,7 @@
 # OpenCTEM CI for GitLab: a container image (trivy), capability container; set OPENCTEM_SCAN_IMAGE.
 #
 #   include:
-#     - remote: https://raw.githubusercontent.com/openctemio/ci/v0.5.1/gitlab/templates/container.yml
+#     - remote: https://raw.githubusercontent.com/openctemio/ci/v0.6.0/gitlab/templates/container.yml
 #   variables:
 #     OPENCTEM_API_URL: https://openctem.example.com
 #     OPENCTEM_TENANT_ID: <organization id>
@@ -26,7 +26,7 @@ variables:
 openctem-container:
   stage: test
   image:
-    name: ghcr.io/openctemio/ci-trivy:v0.5.1@sha256:19a69c82f37eefd1314a9b555aab34bdcb817593316fd45e19471c2338741d64
+    name: ghcr.io/openctemio/ci-trivy:v0.6.0@sha256:19a69c82f37eefd1314a9b555aab34bdcb817593316fd45e19471c2338741d64
     entrypoint: [""]
   id_tokens:
     OPENCTEM_ID_TOKEN:
