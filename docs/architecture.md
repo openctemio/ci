@@ -288,9 +288,21 @@ its status file and keeps its CTIS report beside it
 (`<capability>.pending.ctis.json`, already checked for raw secrets, the same
 content as the SARIF report). The gate job uploads every pending report with
 its own token into the same aggregate run before it asks for the verdict;
-only a report that still cannot be uploaded counts as not uploaded. A job
-that is its own gate (no `--aggregate`) defaults to `fail`, and the gate job
-stays fail closed when it gets no verdict. The gate reads a pending report
+only a report that still cannot be uploaded counts as not uploaded.
+
+An outage of OpenCTEM never fails the build by default. An outage is no
+connection (refused, reset, a time limit, a resolver that does not answer)
+or an answer of 408, 429 or 5xx after the retries. Then a job that is its own
+gate (no `--aggregate`) passes with `THE RESULTS WERE NOT UPLOADED: OpenCTEM
+could not be reached`, and the gate job passes with `THE VERDICT IS NOT
+KNOWN`; with `--fail-on` the local gate decides on the job's own results
+instead. A capability whose scan failed or never reported still fails the
+gate: that is not an outage. Every other error fails the job (exit 2): a
+refused token, a request the platform rejects, a certificate the job does not
+trust (the log names `SSL_CERT_FILE`), a host name that does not exist.
+`--on-upload-error fail` (`OPENCTEM_ON_UPLOAD_ERROR=fail`) makes an outage fail
+the job as well, for pipelines that must not pass unjudged; `warn` makes every
+upload error a warning. The gate reads a pending report
 only under its fixed name beside its status file, as a plain file of at most
 32 MiB; the platform refuses a report about another repository, so the
 report adds nothing the scan job's own token could not upload.

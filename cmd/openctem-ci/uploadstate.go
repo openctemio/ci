@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 
 	"github.com/openctemio/ctis/v2"
 
@@ -33,7 +34,8 @@ func validUploadState(s string) bool {
 }
 
 // uploadClass is why an upload failed, as a fixed word: http_<status>,
-// refused, timeout or network.
+// refused, timeout, network (no connection), tls (an untrusted
+// certificate) or error (anything else).
 func uploadClass(err error) string {
 	var se *platform.StatusError
 	switch {
@@ -43,8 +45,22 @@ func uploadClass(err error) string {
 		return "refused"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "timeout"
+	case platform.TrustHint(err) != "":
+		return "tls"
+	case !platform.Unreachable(err):
+		return "error"
 	}
 	return "network"
+}
+
+// outageReason reports whether an upload reason (uploadClass) is an outage
+// of the platform: no connection, a time limit, 408, 429 or 5xx.
+func outageReason(reason string) bool {
+	switch reason {
+	case "network", "timeout", "http_408", "http_429":
+		return true
+	}
+	return strings.HasPrefix(reason, "http_5")
 }
 
 // errorClass is the kind of a scan failure, as a fixed word. The full

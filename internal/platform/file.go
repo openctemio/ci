@@ -255,7 +255,7 @@ func (r *Run) onceFile(ctx context.Context, tok, path, key string, f File) (*Fil
 	req.Header.Set("Authorization", "Bearer "+tok)
 	resp, err := r.cfg.HTTPClient.Do(req)
 	if err != nil {
-		return nil, 0, "", scrubURL(err)
+		return nil, 0, "", platformTransport(scrubURL(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if err := replyError(resp); err != nil {
