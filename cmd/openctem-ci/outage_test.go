@@ -95,6 +95,12 @@ func TestGatePassesOnPlatformOutage(t *testing.T) {
 	if code, stdout, stderr := h.run("gate", "--status-dir", st, "--expect", "secrets"); code != 0 || !strings.Contains(stderr, "could not receive while it was down") {
 		t.Fatalf("gate with the uploads down: exit %d, want 0\n%s\n%s", code, stdout, stderr)
 	}
+	// A failing verdict that names no reason is never waived.
+	h.p.noReasons = true
+	if code, _, _ := h.run("gate", "--status-dir", st, "--expect", "secrets"); code != 1 {
+		t.Fatalf("gate with a failing verdict without reasons: exit %d, want 1", code)
+	}
+	h.p.noReasons = false
 	// A blocking finding fails it, outage or not.
 	h.p.blocking = 1
 	if code, _, _ := h.run("gate", "--status-dir", st, "--expect", "secrets"); code != 1 {

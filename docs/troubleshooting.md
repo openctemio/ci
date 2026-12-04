@@ -97,6 +97,14 @@ KNOWN: an OpenCTEM outage does not fail the build` (the gate job). With
 `OPENCTEM_FAIL_ON` set, the local gate decides on the job's own results. A
 scan that failed or never reported still fails the gate (exit 2).
 
+Only a request to OpenCTEM that got no answer, or an answer of 408, 429 or
+5xx, is an outage. From the runner a refused connection looks the same as a
+platform that is down, so a blocked egress or a wrong port in
+`OPENCTEM_API_URL` also passes with the warning: the log names the address.
+A rate limit (429) counts as an outage. An answer that is not OpenCTEM's (a
+body that does not decode), a TLS alert, a host name that does not exist,
+and a failure of the CI provider's own token endpoint fail the job.
+
 To fail the pipeline when OpenCTEM cannot judge it (a protected branch that
 must never pass unjudged), set `OPENCTEM_ON_UPLOAD_ERROR: fail`.
 

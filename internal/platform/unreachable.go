@@ -5,25 +5,29 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
-	"io"
 	"net"
 	"net/http"
-	"syscall"
 )
 
 // Unreachable reports whether err means OpenCTEM could not be reached or
-// could not answer: no connection, a reset or cut connection, a time limit,
-// or an answer that says the platform (or a proxy or load balancer in front
-// of it) is overloaded or broken (408, 429, 5xx). Those are outages: the
+// could not answer: a request to it that got no HTTP answer (no connection,
+// a reset or cut connection, a time limit, a resolver that does not answer),
+// or an answer that says the platform, or a proxy or load balancer in front
+// of it, is overloaded or broken (408, 429, 5xx). Those are outages: the
 // customer's build is not at fault, and by default a job does not fail for
 // one (scan, gate and upload --on-upload-error).
 //
 // Anything else is not an outage and keeps failing the job: a refused token
 // (401/403, a trust configuration that does not admit the job), a request
-// the platform rejects (another 4xx), a certificate the job does not trust
-// (a private CA that is not configured), a host name that does not exist
-// (a wrong OPENCTEM_API_URL), an older platform without aggregate runs, or
-// a cancelled job.
+// the platform rejects (another 4xx), an answer that is not the platform's
+// (a body that does not decode), a certificate the job does not trust or a
+// TLS alert, a host name that does not exist (a wrong OPENCTEM_API_URL), the
+// CI provider's own token endpoint failing, an older platform without
+// aggregate runs, or a cancelled job.
+//
+// A connection refused counts as an outage: from the runner it cannot be told
+// apart from a platform that is down, so a blocked egress or a wrong port
+// passes with the warning too (the log names the address).
 func Unreachable(err error) bool {
 	if err == nil {
 		return false
@@ -35,7 +39,12 @@ func Unreachable(err error) bool {
 	if errors.As(err, &se) {
 		return se.Status == http.StatusRequestTimeout || se.Status == http.StatusTooManyRequests || se.Status >= 500
 	}
-	if certificateError(err) {
+	var te *transportError
+	if !errors.As(err, &te) {
+		return false // not a request to OpenCTEM that got no answer
+	}
+	var alert tls.AlertError
+	if certificateError(err) || errors.As(err, &alert) {
 		return false
 	}
 	var dns *net.DNSError
@@ -44,18 +53,21 @@ func Unreachable(err error) bool {
 		// that does not answer is an outage.
 		return !dns.IsNotFound
 	}
-	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
-		errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNABORTED) ||
-		errors.Is(err, syscall.EHOSTUNREACH) || errors.Is(err, syscall.ENETUNREACH) || errors.Is(err, syscall.ETIMEDOUT) ||
-		errors.Is(err, syscall.EPIPE) {
-		return true
+	return true
+}
+
+// transportError marks a request to OpenCTEM that got no HTTP answer.
+type transportError struct{ err error }
+
+func (e *transportError) Error() string { return e.err.Error() }
+func (e *transportError) Unwrap() error { return e.err }
+
+// platformTransport marks err as a request to OpenCTEM without an answer.
+func platformTransport(err error) error {
+	if err == nil {
+		return nil
 	}
-	var ne net.Error
-	if errors.As(err, &ne) && ne.Timeout() {
-		return true
-	}
-	var op *net.OpError
-	return errors.As(err, &op)
+	return &transportError{err: err}
 }
 
 // certificateError reports whether err is a TLS certificate the job does not

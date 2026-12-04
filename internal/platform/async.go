@@ -125,7 +125,7 @@ func (r *Run) getOnce(ctx context.Context, tok, path string, out any) (int, stri
 	req.Header.Set("Authorization", "Bearer "+tok)
 	resp, err := r.cfg.HTTPClient.Do(req)
 	if err != nil {
-		return 0, "", scrubURL(err)
+		return 0, "", platformTransport(scrubURL(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if err := replyError(resp); err != nil {

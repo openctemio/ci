@@ -42,8 +42,10 @@ type fakePlatform struct {
 	// down answers every request with this status (an outage), 0 for none;
 	// downUploads only the uploads, downEvaluate only the verdict requests.
 	down, downUploads, downEvaluate int
-	// blocking is the verdict's count of blocking findings.
-	blocking int
+	// blocking is the verdict's count of blocking findings; noReasons
+	// leaves the verdict's reasons empty.
+	blocking  int
+	noReasons bool
 }
 
 func (f *fakePlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -96,8 +98,12 @@ func (f *fakePlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if v == "" {
 			v = "fail"
 		}
-		_, _ = w.Write([]byte(`{"run_id":"run-1","verdict":"` + v + `","policy":{"source":"tenant"},"summary":{"blocking":` +
-			strconv.Itoa(f.blocking) + `}}`))
+		reasons := `[]`
+		if m["scan_failures"] > 0 && !f.noReasons {
+			reasons = `[{"code":"capability_failed","message":"a capability did not reach the platform"}]`
+		}
+		_, _ = w.Write([]byte(`{"run_id":"run-1","verdict":"` + v + `","policy":{"source":"tenant"},"reasons":` + reasons +
+			`,"summary":{"blocking":` + strconv.Itoa(f.blocking) + `}}`))
 	default:
 		http.NotFound(w, r)
 	}

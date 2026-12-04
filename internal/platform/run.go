@@ -701,7 +701,7 @@ func (r *Run) once(ctx context.Context, timeout time.Duration, bearer, path stri
 	}
 	resp, err := r.cfg.HTTPClient.Do(req)
 	if err != nil {
-		return 0, "", scrubURL(err)
+		return 0, "", platformTransport(scrubURL(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if err := replyError(resp); err != nil {

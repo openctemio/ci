@@ -204,9 +204,10 @@ func cmdGate(ctx context.Context, args []string, stdout, stderr io.Writer, e env
 
 // outageOnlyFailure reports whether a failing verdict fails only because
 // results are missing (a failed or not uploaded capability, no results, an
-// upload the platform could not apply), with no blocking finding.
+// upload the platform could not apply), with no blocking finding. A verdict
+// that names no reason is not waived.
 func outageOnlyFailure(v *platform.Verdict) bool {
-	if v == nil || !v.Failed() || v.Summary.Blocking > 0 {
+	if v == nil || !v.Failed() || v.Summary.Blocking > 0 || len(v.Reasons) == 0 {
 		return false
 	}
 	for _, r := range v.Reasons {
