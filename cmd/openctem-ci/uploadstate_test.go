@@ -194,7 +194,8 @@ func TestGateSendsCapabilityStates(t *testing.T) {
 	if _, stdout, _ := h.run("gate", "--status-dir", st, "--expect", "secrets"); !strings.Contains(stdout, "could not upload") {
 		t.Fatalf("no catch-up:\n%s", stdout)
 	}
-	if caps := lastCapabilities(t, h.p); len(caps) != 1 || caps[0].State != "uploaded" {
+	// The sca scan that failed is sent too, although --expect leaves it out.
+	if caps := lastCapabilities(t, h.p); len(caps) != 2 || caps[0].State != "uploaded" || caps[1].Name != "sca" || caps[1].State != "failed" {
 		t.Fatalf("%+v", caps)
 	}
 }
