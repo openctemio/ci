@@ -82,8 +82,32 @@ When it still fails:
 - a scan job with `--aggregate` passes with `THE RESULTS WERE NOT UPLOADED`
   in its log, and the `gate` job uploads its kept report with its own token
   (`Uploaded the <capability> results its job could not upload`);
-- a job that is its own gate fails (exit 2) unless `--fail-on` lets the
-  local gate decide, or `--on-upload-error warn` is set.
+- a job that is its own gate passes when OpenCTEM is down (no connection,
+  a timeout, 408, 429 or 5xx): `THE RESULTS WERE NOT UPLOADED: OpenCTEM could
+  not be reached` (`--fail-on` decides instead when it is set); any other
+  upload error fails it (exit 2) unless `--fail-on` lets the local gate
+  decide, or `--on-upload-error warn` is set.
+
+## OpenCTEM is down
+
+An outage of OpenCTEM never fails the build by default. The scan jobs keep
+their reports, and the job log says `THE RESULTS WERE NOT UPLOADED: OpenCTEM
+could not be reached` (a job that is its own gate) or `THE VERDICT IS NOT
+KNOWN: an OpenCTEM outage does not fail the build` (the gate job). With
+`OPENCTEM_FAIL_ON` set, the local gate decides on the job's own results. A
+scan that failed or never reported still fails the gate (exit 2).
+
+To fail the pipeline when OpenCTEM cannot judge it (a protected branch that
+must never pass unjudged), set `OPENCTEM_ON_UPLOAD_ERROR: fail`.
+
+## Untrusted certificate
+
+`the job does not trust OpenCTEM's TLS certificate` (exit 2): OpenCTEM, or a
+TLS inspecting proxy in front of it, uses a certificate from a private CA.
+Set `SSL_CERT_FILE` to a PEM bundle holding that CA and the public roots, as
+a CI/CD variable ([gitlab.md](gitlab.md#self-hosted-runners-proxy-and-private-ca),
+[github.md](github.md#self-hosted-runners-proxy-and-private-ca)). This is not an
+outage: the job fails until it is fixed.
 
 ## Upload
 

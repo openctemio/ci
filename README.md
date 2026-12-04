@@ -48,7 +48,7 @@ capabilities, their tools and images) and `version`.
 | `--sast-rules` | `$OPENCTEM_SAST_RULES`, else the image's OpenCTEM rules pack (`ci-opengrep`), else `p/default` | `openctem` (the signed rules pack in the image), a path in the repository, or a registry pack the engine fetches on the runner (`--semgrep-config` / `$OPENCTEM_SEMGREP_CONFIG` still work, with a deprecation warning) |
 | `--sarif`, `--gitlab-report`, `--ctis` | | write SARIF, a GitLab security report or the CTIS report to this file |
 | `--status` | | write the job status for a later `gate` job to this file |
-| `--on-upload-error` | `$OPENCTEM_ON_UPLOAD_ERROR` | `warn` or `fail` when the results cannot be uploaded; default `warn` with `--aggregate` (the job passes, keeps its report and the `gate` job uploads it), else `fail` |
+| `--on-upload-error` | `$OPENCTEM_ON_UPLOAD_ERROR` | `warn` or `fail` when the results cannot be uploaded or the verdict cannot be read. By default an OpenCTEM outage (no connection, a timeout, 408, 429 or 5xx) never fails the build: the job passes with a warning, or `--fail-on` decides; any other upload error fails the job, except with `--aggregate` (the job passes, keeps its report and the `gate` job uploads it). `fail` fails on an outage too ([architecture](docs/architecture.md)) |
 | `--fail-on` | `$OPENCTEM_FAIL_ON` | local gate threshold (`critical`, `high`, `medium`, `low`, `info`), used when the platform gate cannot decide |
 | `--no-push` | `false` | scan and write files only; do not upload |
 | `--aggregate` | `false` | report into the run shared by all capability jobs of this pipeline; a final `gate` job decides |
@@ -58,7 +58,8 @@ capabilities, their tools and images) and `version`.
 The `ci-opengrep` image carries the OpenCTEM rules pack ([openctemio/sast-rules](https://github.com/openctemio/sast-rules)): a release whose cosign signature is verified against the pack's release workflow when the image is built. It is the default and needs no network. A registry pack (such as `p/default`) is fetched by the engine on your runner at scan time and is used under the registry's own rules licence; point `--sast-rules` at a path in the repository to run your own rules.
 
 `gate` flags: `--status-dir` (default `.`), `--expect` (capabilities that
-must have reported, default `$OPENCTEM_CAPABILITIES`), `--fail-on`, and
+must have reported, default `$OPENCTEM_CAPABILITIES`), `--fail-on`,
+`--on-upload-error` (`fail`: an OpenCTEM outage fails the gate) and
 `--no-push` (decide locally with `--fail-on`). `gate` first uploads, with its
 own token, any report a scan job kept because its upload failed.
 

@@ -69,7 +69,7 @@ func cmdScan(ctx context.Context, args []string, stdout, stderr io.Writer, e env
 	fs.BoolVar(&f.aggregate, "aggregate", false, "report into the run shared by all capability jobs of this pipeline; a final 'gate' job decides")
 	fs.DurationVar(&f.timeout, "timeout", 30*time.Minute, "tool timeout")
 	fs.StringVar(&f.diff, "diff", nonEmptyEnv(e.getenv("OPENCTEM_DIFF"), "auto"), "on a pull or merge request: auto (sast: only findings new since the merge base; secrets: only the change's commits) or off (full scan)")
-	fs.StringVar(&f.onUploadError, "on-upload-error", e.getenv("OPENCTEM_ON_UPLOAD_ERROR"), "warn or fail when the results cannot be uploaded (default: warn with --aggregate, where the gate job uploads what is pending, else fail)")
+	fs.StringVar(&f.onUploadError, "on-upload-error", e.getenv("OPENCTEM_ON_UPLOAD_ERROR"), "warn or fail when the results cannot be uploaded or the verdict cannot be read (default: an OpenCTEM outage warns and the job passes; any other error fails, except with --aggregate, where the gate job uploads what is pending)")
 	if err := fs.Parse(args); err != nil {
 		return gate.ExitError
 	}
@@ -93,13 +93,11 @@ func cmdScan(ctx context.Context, args []string, stdout, stderr io.Writer, e env
 		_, _ = fmt.Fprintf(stderr, "Error: invalid --fail-on %q\n", f.failOn)
 		return gate.ExitError
 	}
+	// "" is the default: an outage of the platform warns (the build is not
+	// failed for it), anything else fails the job unless --aggregate (the
+	// gate job uploads what is pending). warn and fail apply to every error.
 	switch f.onUploadError = strings.ToLower(strings.TrimSpace(f.onUploadError)); f.onUploadError {
-	case "":
-		f.onUploadError = "fail"
-		if f.aggregate {
-			f.onUploadError = "warn"
-		}
-	case "warn", "fail":
+	case "", "warn", "fail":
 	default:
 		_, _ = fmt.Fprintf(stderr, "Error: --on-upload-error must be warn or fail\n")
 		return gate.ExitError
@@ -245,10 +243,18 @@ func (s *scanJob) run(ctx context.Context) int {
 			s.status.OK = true
 			s.savePending(ctisJSON)
 			s.saveStatus()
-			if s.f.onUploadError == "warn" {
+			switch {
+			case s.f.onUploadError == "warn" || (s.f.onUploadError == "" && s.f.aggregate):
 				s.warnf("THE RESULTS WERE NOT UPLOADED TO OPENCTEM. The local reports are written%s; the job passes (--on-upload-error warn).",
 					pendingNote(s.status.Pending))
 				return s.localGate("")
+			case s.f.onUploadError == "" && platform.Unreachable(err):
+				s.warnf("THE RESULTS WERE NOT UPLOADED: OpenCTEM could not be reached. The local reports are written; " +
+					"an OpenCTEM outage does not fail the build (set OPENCTEM_ON_UPLOAD_ERROR=fail to fail it).")
+				return s.outageGate("OpenCTEM could not be reached")
+			}
+			if h := platform.TrustHint(err); h != "" {
+				_, _ = fmt.Fprintf(s.stderr, "Fix: %s\n", h)
 			}
 			return s.localGate("the upload failed")
 		}
@@ -665,13 +671,28 @@ func (s *scanJob) saveStatus() {
 func (s *scanJob) platformGate(ctx context.Context, failures int) int {
 	v, err := s.pr.Evaluate(ctx, failures, s.status.capabilityState())
 	if err != nil {
-		s.warnf("the OpenCTEM gate could not be reached: %v", err)
+		s.warnf("the OpenCTEM gate could not be reached: %s", platform.Sanitize(err.Error()))
+		if s.f.onUploadError != "fail" && platform.Unreachable(err) {
+			s.warnf("THE VERDICT IS NOT KNOWN: an OpenCTEM outage does not fail the build (set OPENCTEM_ON_UPLOAD_ERROR=fail to fail it); the results are uploaded")
+			return s.outageGate("the platform gate is unreachable")
+		}
 		return s.localGate("the platform gate is unreachable")
 	}
 	platform.WriteVerdict(s.stdout, v)
 	if v.Failed() {
 		return gate.ExitFail
 	}
+	return gate.ExitPass
+}
+
+// outageGate decides when OpenCTEM is down: --fail-on when it is set,
+// otherwise the job passes (an outage of the platform is not the build's
+// fault; the log says nothing was judged).
+func (s *scanJob) outageGate(why string) int {
+	if s.f.failOn != "" {
+		return s.localGate(why)
+	}
+	s.logf("No verdict: %s and no --fail-on threshold is set; the job passes.", why)
 	return gate.ExitPass
 }
 

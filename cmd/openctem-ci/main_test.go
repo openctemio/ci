@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -38,12 +39,23 @@ type fakePlatform struct {
 	uploadQueries []string
 	// refuseExchange answers the token exchange 401.
 	refuseExchange bool
+	// down answers every request with this status (an outage), 0 for none;
+	// downUploads only the uploads, downEvaluate only the verdict requests.
+	down, downUploads, downEvaluate int
+	// blocking is the verdict's count of blocking findings.
+	blocking int
 }
 
 func (f *fakePlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	body, _ := io.ReadAll(r.Body)
+	if f.down != 0 || (f.downUploads != 0 && strings.HasSuffix(r.URL.Path, "/results")) ||
+		(f.downEvaluate != 0 && strings.HasSuffix(r.URL.Path, "/evaluate")) {
+		w.WriteHeader(max(f.down, f.downUploads, f.downEvaluate))
+		_, _ = w.Write([]byte(`{"message":"Service Unavailable"}`))
+		return
+	}
 	switch {
 	case r.URL.Path == "/api/v1/ci/oidc/exchange":
 		var m map[string]any
@@ -84,7 +96,8 @@ func (f *fakePlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if v == "" {
 			v = "fail"
 		}
-		_, _ = w.Write([]byte(`{"run_id":"run-1","verdict":"` + v + `","policy":{"source":"tenant"}}`))
+		_, _ = w.Write([]byte(`{"run_id":"run-1","verdict":"` + v + `","policy":{"source":"tenant"},"summary":{"blocking":` +
+			strconv.Itoa(f.blocking) + `}}`))
 	default:
 		http.NotFound(w, r)
 	}
@@ -292,7 +305,8 @@ func TestPlatformUnreachable(t *testing.T) {
 	h := setup(t)
 	h.env["OPENCTEM_API_URL"] = "http://127.0.0.1:1"
 	h.env["OPENCTEM_RETRIES"] = "0" // nothing listens: no point waiting on retries
-	if code, _, stderr := h.run("scan", "--capability", "secrets"); code != 2 {
+	// An outage does not fail the build (TestStandaloneScanPassesOnPlatformOutage).
+	if code, _, stderr := h.run("scan", "--capability", "secrets"); code != 0 {
 		t.Fatalf("no fallback threshold: exit %d %s", code, stderr)
 	}
 	if code, stdout, _ := h.run("scan", "--capability", "secrets", "--fail-on", "high"); code != 1 || !strings.Contains(stdout, "Local gate: FAIL") {

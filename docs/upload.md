@@ -49,7 +49,7 @@ The formats are those of the importers: `csaf`, `cyclonedx`, `defectdojo`,
 | `--gate` | `false` | ask the platform's gate for the run's verdict after the upload |
 | `--aggregate` | `false` | upload into the run shared by all jobs of the pipeline; the pipeline's final `openctem-ci gate` job judges everything in it. Not with `--gate` |
 | `--receipt` | | write the receipt as JSON to this file |
-| `--on-upload-error` | `$OPENCTEM_ON_UPLOAD_ERROR`, else `fail` | `fail` (exit 2) or `warn` (exit 0 with a warning) when a file is not stored in full |
+| `--on-upload-error` | `$OPENCTEM_ON_UPLOAD_ERROR` | `fail` (exit 2) or `warn` (exit 0 with a warning) when a file is not stored in full; by default an OpenCTEM outage (no connection, a timeout, 408, 429 or 5xx) warns and the job passes, and any other failure fails it |
 
 ### Files through an import mapping
 
@@ -155,7 +155,7 @@ TOTAL               4    16              -         -         2        0       0 
 |---|---|
 | `0` | every file was stored (and, with `--gate`, the gate passed) |
 | `1` | `--gate`: the gate failed |
-| `2` | a file was not stored in full (unless `--on-upload-error warn`), a file failed the checks, or the run could not be opened |
+| `2` | a file was not stored in full (unless `--on-upload-error warn`, or OpenCTEM was down and `--on-upload-error fail` is not set), a file failed the checks, or the run could not be opened for a reason other than an outage |
 
 With `--gate`, a file that was not stored counts as a failed scan, so the
 verdict fails rather than passing on results that never arrived.
