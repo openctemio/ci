@@ -64,10 +64,16 @@ twice for a branch with an open merge request.
 ## Diff-aware sast
 
 In a merge request pipeline `openctem-sast` reports only findings new since
-the merge base (`CI_MERGE_REQUEST_DIFF_BASE_SHA`). The commit must be in the
-clone: raise `GIT_DEPTH` on the job (or `0`) for long-lived branches;
-otherwise the job scans in full and says so. `OPENCTEM_DIFF: "off"` always
-scans in full.
+the merge base (`CI_MERGE_REQUEST_DIFF_BASE_SHA`), and `openctem-secrets`
+scans only the merge request's commits. The commit must be in the clone:
+raise `GIT_DEPTH` on the job (or `0`) for long-lived branches; otherwise the
+job scans in full and says so. `OPENCTEM_DIFF: "off"` always scans in full.
+
+A merged results pipeline (and a merge train) checks out the merge of the
+source branch into the target, not the source branch. There the jobs compare
+with what that merge commit merges into (its first parent: the target tip,
+or the train before this merge request), so findings the target branch
+gained after the branch forked are not reported as new in the merge request.
 
 ## Cache
 
