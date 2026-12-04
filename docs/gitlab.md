@@ -126,3 +126,48 @@ variables:
 
 `openctem-ci` passes these to the scanners (and nothing else of the job's
 environment) and uses them for the upload to OpenCTEM.
+
+## Air-gapped runners
+
+What each job needs from outside the runner's network:
+
+| Job | Needs | Without internet |
+|---|---|---|
+| `openctem-sast` | nothing: the rules pack is in the `ci-opengrep` image | works; a registry pack (`--sast-rules p/...`) needs internet, use the pack or rules in the repository |
+| `openctem-secrets` | nothing | works |
+| `openctem-iac` | trivy's checks bundle (falls back to the checks built into trivy) | works |
+| `openctem-sca`, `openctem-container` | trivy's vulnerability database, downloaded when the job runs | fails (exit 2) with `failed to download vulnerability DB` and the fix, until the database is mirrored |
+| every job | the template (`include: remote`) and the images on `ghcr.io` | copy the template into the project and mirror the images |
+
+1. Mirror the images by digest into your registry (verify them first, see
+   [images.md](images.md)) and change the `image:` lines of a copied template.
+2. Mirror trivy's database (`mirror.gcr.io/aquasec/trivy-db:2`, and
+   `mirror.gcr.io/aquasec/trivy-java-db:1` for Java) into an OCI registry the
+   runner reaches, and set on the trivy jobs:
+
+   ```yaml
+   variables:
+     TRIVY_DB_REPOSITORY: registry.example.com/aquasec/trivy-db:2
+     TRIVY_JAVA_DB_REPOSITORY: registry.example.com/aquasec/trivy-java-db:1
+   ```
+
+   or keep a populated cache volume outside the checkout in `TRIVY_CACHE_DIR`
+   (see [Cache](#cache)) and set `TRIVY_SKIP_DB_UPDATE: "true"`.
+3. OpenCTEM itself must be reachable from the runner to report; when it is
+   not, the jobs keep their reports and pass (see
+   [troubleshooting](troubleshooting.md#openctem-is-down)).
+
+## Locked-down runners
+
+- **Another user than the image's.** The images run as uid 1001. A runner
+  that starts them as another user (OpenShift, a Kubernetes `runAsUser`)
+  cannot write the image's trivy cache: the job then downloads the database
+  into a private directory of its own and says so in the log. Set
+  `TRIVY_CACHE_DIR` to a writable volume outside the checkout to keep it.
+- **Read-only root file system.** `openctem-ci` and the tools need a writable
+  temporary directory outside the checkout: mount an `emptyDir` at `/tmp` (or
+  set `TMPDIR` to one). The sca job needs room there for trivy's database (about
+  1 GB unpacked) unless `TRIVY_CACHE_DIR` holds it.
+- **Disk space.** `no space left on device` in a tool error means the
+  temporary directory or the cache is full; the log line names the fix.
+
