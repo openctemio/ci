@@ -39,6 +39,7 @@ predates this and runs a build of `main`; replace it.
 | `OPENCTEM_SCAN_IMAGE` | image to scan (`container.yml`) |
 | `OPENCTEM_ENFORCE` | `"false"` lets a job without its ID token run as a scan only; by default a job that sets `OPENCTEM_TENANT_ID` and has no `id_tokens` token fails with the fix |
 | `OPENCTEM_DISABLED` | `"true"` turns every job off |
+| `OPENCTEM_CAPABILITIES` | (`all.yml`) the capabilities `openctem-gate` requires, default `sast,sca,secrets,iac`; to leave one out, turn its job off and drop it here |
 
 ## What GitLab shows
 
@@ -55,6 +56,23 @@ audience `openctem:tenant:$OPENCTEM_TENANT_ID`, and `openctem-ci` exchanges it
 once for a run token of at most 15 minutes. Add a GitLab trust configuration
 in OpenCTEM (**CI/CD > Trust and gate**) for your GitLab issuer.
 A merge request from a fork never uploads (the job scans only).
+
+## Leaving a capability out of `all.yml`
+
+Turn the job off and drop the capability from `OPENCTEM_CAPABILITIES`:
+
+```yaml
+variables:
+  OPENCTEM_CAPABILITIES: "sast,sca,secrets"
+openctem-iac:
+  rules:
+    - when: never
+```
+
+`openctem-gate` needs each scan job only when it is in the pipeline. A job
+that is turned off but still listed fails the gate as `missing` (exit 2): a
+capability never drops out silently. OpenCTEM can also require a capability
+per repository (`missing_capability`).
 
 ## Rules
 
