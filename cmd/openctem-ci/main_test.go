@@ -286,8 +286,9 @@ func TestAggregateScanThenGate(t *testing.T) {
 	if code, _, _ := h.run("gate", "--status-dir", st, "--expect", "secrets,sca", "--fail-on", "critical"); code != 2 {
 		t.Fatalf("local gate with a failed scan: exit %d", code)
 	}
-	if code, _, _ := h.run("gate", "--status-dir", st, "--expect", "secrets", "--fail-on", "high"); code != 1 {
-		t.Fatalf("local gate on a high secret: exit %d", code)
+	// The failed sca scan counts even when --expect leaves sca out.
+	if code, _, _ := h.run("gate", "--status-dir", st, "--expect", "secrets", "--fail-on", "high"); code != 2 {
+		t.Fatalf("local gate with an unexpected failed scan: exit %d, want 2", code)
 	}
 }
 
@@ -460,5 +461,29 @@ func TestGateRefusesOddPendingFiles(t *testing.T) {
 	}
 	if _, err := readPending(status{Capability: "secrets", Pending: "secrets.pending.ctis.json", dir: dir}); err == nil {
 		t.Fatal("a symlinked pending report was read")
+	}
+}
+
+// A scan that ran and failed fails the gate even when --expect leaves its
+// capability out.
+func TestGateCountsUnexpectedFailedScan(t *testing.T) {
+	h := setup(t)
+	h.p.verdict = "pass"
+	st := filepath.Join(h.out, "statuses")
+	if code, _, stderr := h.run("scan", "--capability", "secrets", "--aggregate", "--status", filepath.Join(st, "secrets.status.json")); code != 0 {
+		t.Fatalf("scan: exit %d %s", code, stderr)
+	}
+	if err := os.WriteFile(filepath.Join(st, "sast.status.json"), []byte(`{"capability":"sast","tool":"opengrep","ok":false,"error":"opengrep failed"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := h.run("gate", "--status-dir", st, "--expect", "secrets", "--no-push"); code != 2 || !strings.Contains(stderr, "ran and failed") {
+		t.Fatalf("gate with an unexpected failed scan: exit %d, want 2\n%s", code, stderr)
+	}
+	if len(h.p.evaluates) != 0 {
+		t.Fatal("--no-push asked the platform")
+	}
+	code, _, _ := h.run("gate", "--status-dir", st, "--expect", "secrets")
+	if code != 0 || len(h.p.evaluates) != 1 || h.p.evaluates[0]["scan_failures"] != 1 {
+		t.Fatalf("platform gate: exit %d, evaluates %v (the failure must be sent)", code, h.p.evaluates)
 	}
 }

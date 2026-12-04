@@ -144,10 +144,23 @@ func cmdGate(ctx context.Context, args []string, stdout, stderr io.Writer, e env
 		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%d\n", c.Name, c.Tool, state, st.Tally.Total())
 	}
 	_ = tw.Flush()
-	for name := range statuses {
-		if !contains(caps, name) {
-			_, _ = fmt.Fprintf(stderr, "Warning: a status for %q was found but not expected; it is ignored\n", platform.Sanitize(name))
+	for name, st := range statuses {
+		if contains(caps, name) {
+			continue
 		}
+		if !st.OK {
+			// A scan that ran and failed counts even when it is not listed: a
+			// capability dropped from --expect must not hide its failure.
+			_, _ = fmt.Fprintf(stderr, "Error: the %q scan ran and failed (it is not in --expect; turn its job off to leave it out)\n", platform.Sanitize(name))
+			failures++
+			cs := st.capabilityState()
+			if !capNameRe.MatchString(cs.Name) || !capNameRe.MatchString(cs.Tool) {
+				cs.Name, cs.Tool = "unexpected", ""
+			}
+			states = append(states, cs)
+			continue
+		}
+		_, _ = fmt.Fprintf(stderr, "Warning: a status for %q was found but not expected; it is ignored\n", platform.Sanitize(name))
 	}
 
 	if pr != nil {

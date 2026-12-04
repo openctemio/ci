@@ -22,6 +22,9 @@ variables:
   OPENCTEM_API_URL: ""
   OPENCTEM_TENANT_ID: ""
   OPENCTEM_FAIL_ON: ""
+  # The capabilities the gate requires. To leave one out, turn its job off
+  # (rules: - when: never) and drop it here.
+  OPENCTEM_CAPABILITIES: "sast,sca,secrets,iac"
 
 openctem-sast:
   stage: test
@@ -178,14 +181,18 @@ openctem-gate:
   needs:
     - job: openctem-sast
       artifacts: true
+      optional: true
     - job: openctem-sca
       artifacts: true
+      optional: true
     - job: openctem-secrets
       artifacts: true
+      optional: true
     - job: openctem-iac
       artifacts: true
+      optional: true
   script:
-    - openctem-ci gate --status-dir openctem-status --expect sast,sca,secrets,iac
+    - openctem-ci gate --status-dir openctem-status --expect "$OPENCTEM_CAPABILITIES"
   rules:
     - if: $OPENCTEM_DISABLED == "true"
       when: never
