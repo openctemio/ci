@@ -163,7 +163,9 @@ func Run(ctx context.Context, c capability.Capability, opts Options) (*Result, e
 		// Kubernetes runAsUser, a read-only root file system) cannot write
 		// the image's cache directory: trivy would fail to store its
 		// database. Use a fresh private directory of this run instead.
-		if cache := trivyCacheDir(env, runDir); cache != "" && !writableDir(cache) {
+		// A read-only cache that already holds a database (an air-gapped
+		// runner's mounted volume) is kept: trivy reads it as before.
+		if cache := trivyCacheDir(env, runDir); cache != "" && !writableDir(cache) && !hasTrivyDB(cache) {
 			private := filepath.Join(dir, "trivy-cache")
 			extraEnv = append(extraEnv, "TRIVY_CACHE_DIR="+private)
 			_, _ = fmt.Fprintf(opts.Stderr, "[trivy] the cache directory %s is not writable by this user (uid %d): "+
@@ -548,6 +550,12 @@ func (t *tailWriter) String() string {
 	return string(t.buf)
 }
 
+// hasTrivyDB reports whether a trivy cache directory holds a database.
+func hasTrivyDB(cache string) bool {
+	fi, err := os.Stat(filepath.Join(cache, "db", "trivy.db"))
+	return err == nil && fi.Mode().IsRegular()
+}
+
 // writableDir reports whether this process can create files in dir
 // (creating it when it does not exist yet).
 func writableDir(dir string) bool {
@@ -579,16 +587,16 @@ func Hint(tool, stderr string) string {
 	switch {
 	case has("no space left on device"):
 		return "; fix: the runner ran out of disk space (the temporary directory or the tool's cache); give the job more space or point TMPDIR at a larger volume"
+	case has("x509:", "certificate signed by unknown authority", "certificate verify failed"):
+		return "; fix: the tool does not trust a TLS certificate on its way out (a TLS inspecting proxy or a private " +
+			"registry): set SSL_CERT_FILE (and REQUESTS_CA_BUNDLE for the sast engine) to a PEM bundle with your CA " +
+			"and the public roots"
 	case tool == "trivy" && has("failed to download vulnerability db", "failed to download java db", "failed to download artifact",
 		"oci download error", "db error"):
 		return "; fix: trivy downloads its vulnerability database when it runs; on a runner without internet access " +
 			"mirror the database and set TRIVY_DB_REPOSITORY (and TRIVY_JAVA_DB_REPOSITORY for Java), or keep a " +
 			"populated cache volume outside the checkout in TRIVY_CACHE_DIR; behind a proxy set HTTPS_PROXY " +
 			"(see the air-gapped section of docs/gitlab.md)"
-	case has("x509:", "certificate signed by unknown authority", "certificate verify failed"):
-		return "; fix: the tool does not trust a TLS certificate on its way out (a TLS inspecting proxy or a private " +
-			"registry): set SSL_CERT_FILE (and REQUESTS_CA_BUNDLE for the sast engine) to a PEM bundle with your CA " +
-			"and the public roots"
 	case (tool == "opengrep" || tool == "semgrep") && has("failed to download", "could not resolve", "connection error",
 		"network is unreachable", "name or service not known", "temporary failure in name resolution"):
 		return "; fix: a registry rules pack is fetched when the scan runs; on a runner without internet access use " +

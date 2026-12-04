@@ -75,6 +75,25 @@ exit 0
 	if !strings.Contains(log.String(), "not writable") {
 		t.Fatalf("no log line: %q", log.String())
 	}
+	// A read-only cache that holds a database is kept (a mounted volume).
+	if err := os.Chmod(locked, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(cache, "db"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cache, "db", "trivy.db"), []byte("db"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(cache, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(cache, 0o700) })
+	res, err = Run(context.Background(), capOf(t, "sca"), Options{Target: t.TempDir(), Timeout: time.Minute,
+		Environ: func() []string { return []string{"PATH=" + bin + ":/usr/bin:/bin", "TRIVY_CACHE_DIR=" + cache} }})
+	if err != nil || !strings.Contains(string(res.Output), `"cache":"`+cache+`"`) {
+		t.Fatalf("a read-only cache with a database was replaced: %v %s", err, res.Output)
+	}
 	// A writable cache is used as configured.
 	ok := filepath.Join(t.TempDir(), "trivy")
 	res, err = Run(context.Background(), capOf(t, "sca"), Options{Target: t.TempDir(), Timeout: time.Minute,
@@ -91,6 +110,7 @@ func TestHint(t *testing.T) {
 		{"opengrep", "Failed to download configuration from https://semgrep.dev/c/p/default: Could not resolve host", "rules pack"},
 		{"trivy", "x509: certificate signed by unknown authority", "SSL_CERT_FILE"},
 		{"trivy", "mkdir /home/openctem/.cache: permission denied", "uid"},
+		{"trivy", "failed to download vulnerability DB: Get https://mirror.gcr.io/v2/: tls: failed to verify certificate: x509: certificate signed by unknown authority", "SSL_CERT_FILE"},
 		{"betterleaks", "something else", ""},
 	} {
 		if got := Hint(tc.tool, tc.stderr); (tc.want == "" && got != "") || !strings.Contains(got, tc.want) {
