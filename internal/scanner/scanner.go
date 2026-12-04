@@ -131,7 +131,9 @@ func Run(ctx context.Context, c capability.Capability, opts Options) (*Result, e
 	}
 	dir, err := os.MkdirTemp("", "openctem-ci-")
 	if err != nil {
-		return nil, fmt.Errorf("create a private output directory: %w", err)
+		return nil, fmt.Errorf("create a private output directory: %w (openctem-ci needs a writable temporary "+
+			"directory outside the checkout: on a read-only root file system set TMPDIR to a writable volume, "+
+			"for example an emptyDir mounted at /tmp)", err)
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	if err := os.Chmod(dir, 0o700); err != nil { // #nosec G302 -- a directory: 0700 is owner-only
@@ -148,6 +150,7 @@ func Run(ctx context.Context, c capability.Capability, opts Options) (*Result, e
 	defer cancel()
 
 	env := FilterEnv(opts.Environ())
+	var extraEnv []string
 	if c.Tool == "trivy" {
 		runDir := opts.Target
 		if runDir == "" {
@@ -155,6 +158,17 @@ func Run(ctx context.Context, c capability.Capability, opts Options) (*Result, e
 		}
 		if err := checkTrivyCache(env, runDir, opts.Target, opts.Root); err != nil {
 			return nil, err
+		}
+		// A runner that starts the image as another user (OpenShift, a
+		// Kubernetes runAsUser, a read-only root file system) cannot write
+		// the image's cache directory: trivy would fail to store its
+		// database. Use a fresh private directory of this run instead.
+		if cache := trivyCacheDir(env, runDir); cache != "" && !writableDir(cache) {
+			private := filepath.Join(dir, "trivy-cache")
+			extraEnv = append(extraEnv, "TRIVY_CACHE_DIR="+private)
+			_, _ = fmt.Fprintf(opts.Stderr, "[trivy] the cache directory %s is not writable by this user (uid %d): "+
+				"the database is downloaded into a private directory for this job; set TRIVY_CACHE_DIR to a writable "+
+				"volume outside the checkout to keep it between jobs\n", cache, os.Getuid())
 		}
 	}
 	bin, err := lookPath(argv[0], env)
@@ -167,12 +181,13 @@ func Run(ctx context.Context, c capability.Capability, opts Options) (*Result, e
 	cmd.Env = env
 	cmd.Env = append(cmd.Env, toolEnv(c.Tool, dir, opts.Target, opts.Root)...)
 	cmd.Env = append(cmd.Env, defaultConfigEnv(c.Tool, env)...)
+	cmd.Env = append(cmd.Env, extraEnv...)
 	if opts.Target != "" {
 		cmd.Dir = opts.Target
 	}
-	var stderr bytes.Buffer
+	stderr := &tailWriter{n: maxStderr}
 	cmd.Stdout = io.Discard
-	cmd.Stderr = &limitWriter{w: &stderr, n: maxStderr}
+	cmd.Stderr = stderr
 	runErr := cmd.Run()
 	dur := time.Since(start)
 	// A failed tool may still have written a report: it is returned marked
@@ -185,14 +200,15 @@ func Run(ctx context.Context, c capability.Capability, opts Options) (*Result, e
 		return &Result{Tool: c.Tool, Version: version, Output: data, Format: format, Duration: dur, Partial: true}
 	}
 	if ctx.Err() == context.DeadlineExceeded {
-		return partial(), fmt.Errorf("%w: %s did not finish within %s", ErrTimeout, c.Tool, opts.Timeout)
+		return partial(), fmt.Errorf("%w: %s did not finish within %s (raise --timeout, or scan a part with --target)",
+			ErrTimeout, c.Tool, opts.Timeout)
 	}
 	if runErr != nil && !acceptedExit(c.Tool, runErr) {
-		return partial(), fmt.Errorf("%s failed: %w: %s", c.Tool, runErr, lastLines(stderr.String(), 8))
+		return partial(), fmt.Errorf("%s failed: %w: %s%s", c.Tool, runErr, lastLines(stderr.String(), 8), Hint(c.Tool, stderr.String()))
 	}
 	data, err := readBounded(out)
 	if err != nil {
-		return nil, fmt.Errorf("%s wrote no report: %w: %s", c.Tool, err, lastLines(stderr.String(), 8))
+		return nil, fmt.Errorf("%s wrote no report: %w: %s%s", c.Tool, err, lastLines(stderr.String(), 8), Hint(c.Tool, stderr.String()))
 	}
 	return &Result{Tool: c.Tool, Version: version, Output: data, Format: format, Duration: dur}, nil
 }
@@ -510,22 +526,78 @@ func readBounded(path string) ([]byte, error) {
 	return data, nil
 }
 
-// limitWriter keeps the first n bytes.
-type limitWriter struct {
-	w io.Writer
-	n int
+// tailWriter keeps the last n bytes: a tool prints its fatal error last,
+// after any amount of warnings.
+type tailWriter struct {
+	buf []byte
+	n   int
 }
 
-func (l *limitWriter) Write(p []byte) (int, error) {
-	if l.n > 0 {
-		k := len(p)
-		if k > l.n {
-			k = l.n
-		}
-		_, _ = l.w.Write(p[:k])
-		l.n -= k
+func (t *tailWriter) Write(p []byte) (int, error) {
+	t.buf = append(t.buf, p...)
+	if len(t.buf) > 2*t.n {
+		t.buf = append(t.buf[:0], t.buf[len(t.buf)-t.n:]...)
 	}
 	return len(p), nil
+}
+
+func (t *tailWriter) String() string {
+	if len(t.buf) > t.n {
+		return string(t.buf[len(t.buf)-t.n:])
+	}
+	return string(t.buf)
+}
+
+// writableDir reports whether this process can create files in dir
+// (creating it when it does not exist yet).
+func writableDir(dir string) bool {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return false
+	}
+	f, err := os.CreateTemp(dir, ".openctem-ci-write-")
+	if err != nil {
+		return false
+	}
+	name := f.Name()
+	_ = f.Close()
+	_ = os.Remove(name)
+	return true
+}
+
+// Hint is the fix for a tool failure whose error output says what went
+// wrong, "" when there is none to give. It starts with "; fix: ".
+func Hint(tool, stderr string) string {
+	s := strings.ToLower(stderr)
+	has := func(subs ...string) bool {
+		for _, x := range subs {
+			if strings.Contains(s, x) {
+				return true
+			}
+		}
+		return false
+	}
+	switch {
+	case has("no space left on device"):
+		return "; fix: the runner ran out of disk space (the temporary directory or the tool's cache); give the job more space or point TMPDIR at a larger volume"
+	case tool == "trivy" && has("failed to download vulnerability db", "failed to download java db", "failed to download artifact",
+		"oci download error", "db error"):
+		return "; fix: trivy downloads its vulnerability database when it runs; on a runner without internet access " +
+			"mirror the database and set TRIVY_DB_REPOSITORY (and TRIVY_JAVA_DB_REPOSITORY for Java), or keep a " +
+			"populated cache volume outside the checkout in TRIVY_CACHE_DIR; behind a proxy set HTTPS_PROXY " +
+			"(see the air-gapped section of docs/gitlab.md)"
+	case has("x509:", "certificate signed by unknown authority", "certificate verify failed"):
+		return "; fix: the tool does not trust a TLS certificate on its way out (a TLS inspecting proxy or a private " +
+			"registry): set SSL_CERT_FILE (and REQUESTS_CA_BUNDLE for the sast engine) to a PEM bundle with your CA " +
+			"and the public roots"
+	case (tool == "opengrep" || tool == "semgrep") && has("failed to download", "could not resolve", "connection error",
+		"network is unreachable", "name or service not known", "temporary failure in name resolution"):
+		return "; fix: a registry rules pack is fetched when the scan runs; on a runner without internet access use " +
+			"the image's rules pack (--sast-rules openctem, the default in ci-opengrep) or rules in the repository"
+	case has("permission denied", "read-only file system"):
+		return "; fix: the job's user cannot write a directory the tool needs; run the image as its user (uid " +
+			"1001) or set TMPDIR and TRIVY_CACHE_DIR to writable volumes outside the checkout"
+	}
+	return ""
 }
 
 // lastLines keeps the last n lines of s.
