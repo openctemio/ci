@@ -30,7 +30,7 @@ openctem-sast:
     # default depth is 20) often lacks it and falls back to a full scan.
     GIT_DEPTH: "0"
   image:
-    name: ghcr.io/openctemio/ci-opengrep:v0.5.1@sha256:968d6084508dbe75780f91836a0ce5134a663da45863de0cfd7e77a9a4db1787
+    name: ghcr.io/openctemio/ci-opengrep:v0.6.0@sha256:3d83b56a8a02d09741519b685c2018ba15f09af17ec1acb4ec48e8c06a8d47e2
     entrypoint: [""]
   id_tokens:
     OPENCTEM_ID_TOKEN:
