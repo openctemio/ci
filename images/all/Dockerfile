@@ -22,7 +22,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 
 FROM ghcr.io/sigstore/cosign/cosign:v3.1.6@sha256:7d08ec40d6f6fd9ced81a498c367ee6d4dd90d73218f58a791f78661bdbef769 AS cosign
 
-FROM docker.io/library/alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS opengrep
+FROM docker.io/library/alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS opengrep
 ARG TARGETARCH
 ARG OPENGREP_VERSION=1.31.0
 ARG OPENGREP_SHA256_AMD64=02c9fba481611aa0664bc79ccf7ce59e9e334b76af8921c80b2f738d17fabf9b
@@ -54,7 +54,7 @@ RUN case "${TARGETARCH}" in \
 # The OpenCTEM rules pack (github.com/openctemio/sast-rules): a release
 # bundle whose cosign keyless signature must verify for the pack's release
 # workflow at exactly this tag. It is the image's default sast rules.
-FROM docker.io/library/alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS rules
+FROM docker.io/library/alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS rules
 ARG SAST_RULES_VERSION=0.1.0
 ARG SAST_RULES_SHA256=6bcd18f7d6f65fbbccc0d965a86010e10da7d8f9e217a39597fe52e3fef4df6d
 COPY --from=cosign /ko-app/cosign /usr/local/bin/cosign
@@ -75,13 +75,13 @@ RUN f="sast-rules-${SAST_RULES_VERSION}.tar.gz"; \
     grep -qx "${SAST_RULES_VERSION}" /opt/openctem/sast-rules/VERSION; \
     chmod -R a+rX,go-w /opt/openctem/sast-rules
 
-FROM ghcr.io/aquasecurity/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb AS trivy
+FROM ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 AS trivy
 RUN cp "$(command -v trivy)" /trivy && /trivy --version
 
 FROM ghcr.io/betterleaks/betterleaks:v1.10.1@sha256:f345c1ac502abc51ec334c3d815ad18a79fb1509555fc4496b2cb88e760681b3 AS betterleaks
 RUN cp "$(command -v betterleaks)" /betterleaks && /betterleaks version
 
-FROM docker.io/library/alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+FROM docker.io/library/alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 LABEL org.opencontainers.image.title="openctem-ci" \
       org.opencontainers.image.description="OpenCTEM CI scanning: opengrep, trivy, betterleaks and openctem-ci" \
       org.opencontainers.image.source="https://github.com/openctemio/ci" \
