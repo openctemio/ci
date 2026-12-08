@@ -29,7 +29,7 @@ variables:
 openctem-container:
   stage: test
   image:
-    name: ghcr.io/openctemio/ci-trivy:v0.6.0@sha256:8aab9e771876860143230519c6fe36bce401f4f74a045ca964bcd3de65ff7241
+    name: ghcr.io/openctemio/ci-trivy:v0.7.0@sha256:ab8f925a4144a86f797abad83cd49e3868bff4947f295f06255fb7c07ab224b6
     entrypoint: [""]
   id_tokens:
     OPENCTEM_ID_TOKEN:
