@@ -102,3 +102,25 @@ func TestGitLabLocalRunner(t *testing.T) {
 		t.Fatalf("%+v", i)
 	}
 }
+
+// A tag pipeline names its tag and no branch, on GitHub and GitLab.
+func TestTagPipelines(t *testing.T) {
+	gh := Detect(envOf(map[string]string{
+		"GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": "acme/app", "GITHUB_SHA": "abc",
+		"GITHUB_REF": "refs/tags/v1.2.0", "GITHUB_EVENT_NAME": "push",
+	}))
+	if gh.Tag != "v1.2.0" || gh.Branch != "" || gh.PullRequest != "" {
+		t.Fatalf("github: %+v", gh)
+	}
+	gl := Detect(envOf(map[string]string{
+		"GITLAB_CI": "true", "CI_PROJECT_PATH": "acme/app", "CI_COMMIT_SHA": "abc",
+		"CI_COMMIT_TAG": "v1.2.0", "CI_PIPELINE_SOURCE": "push", "CI_DEFAULT_BRANCH": "main",
+	}))
+	if gl.Tag != "v1.2.0" || gl.Branch != "" || gl.PullRequest != "" {
+		t.Fatalf("gitlab: %+v", gl)
+	}
+	push := Detect(envOf(map[string]string{"GITHUB_ACTIONS": "true", "GITHUB_REF": "refs/heads/main"}))
+	if push.Tag != "" || push.Branch != "main" {
+		t.Fatalf("branch push: %+v", push)
+	}
+}
