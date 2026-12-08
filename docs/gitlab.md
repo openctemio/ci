@@ -93,6 +93,35 @@ with what that merge commit merges into (its first parent: the target tip,
 or the train before this merge request), so findings the target branch
 gained after the branch forked are not reported as new in the merge request.
 
+## Scheduled scan of the whole history
+
+A secret that was committed and later removed from the files is still in the
+repository's history, and in every clone of it. Merge requests scan only
+their own commits and branch pipelines scan the checked-out files, so an old
+leak is never seen. Add a pipeline schedule (**Build > Pipeline schedules**)
+on the default branch with these variables:
+
+| Variable | Value |
+|---|---|
+| `OPENCTEM_SECRETS_HISTORY` | `all` |
+| `GIT_DEPTH` | `0` (the full clone; a shallow clone is scanned with a warning, and only its commits are covered) |
+
+The schedule runs the template's jobs as on any push to the default branch,
+and `openctem-secrets` scans every commit reachable from it. OpenCTEM records
+the run as a full scan of the default branch, not a diff. A secret found only
+in an old commit is a finding like any other: rotate it, then close it. A
+later scan of the files that no longer sees it marks it as not observed; it
+is never closed for that.
+
+- The trust configuration must admit the `schedule` pipeline source (leave
+  **Events** empty, or add it).
+- A large history takes longer: raise the job timeout, and pass
+  `OPENCTEM_SCAN_ARGS: "--timeout 2h"` for the tool's own limit.
+- To report without marking the scheduled pipeline red, set
+  `allow_failure: { exit_codes: [1] }` on the gate job (see [Rollout](#rollout)).
+- Raw secret values never leave the job: the results are masked and keyed as
+  in every other scan.
+
 ## Cache
 
 trivy keeps its vulnerability database in the image's cache directory

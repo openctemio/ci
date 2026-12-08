@@ -20,6 +20,8 @@ target_in="${INPUT_TARGET:-.}"
 fail_on="${INPUT_FAIL_ON:-}"
 diff_in="${INPUT_DIFF:-auto}"
 case "$diff_in" in auto|off) ;; *) die "diff must be auto or off" ;; esac
+history_in="${INPUT_SECRETS_HISTORY:-change}"
+case "$history_in" in change|all) ;; *) die "secrets-history must be change or all" ;; esac
 enforce="${INPUT_ENFORCE:-true}"
 aggregate_in="${INPUT_AGGREGATE:-auto}"
 image_override="${INPUT_SCANNER_IMAGE:-}"
@@ -160,6 +162,7 @@ run_ci() {
     -e GITHUB_EVENT_NAME -e GITHUB_SERVER_URL -e GITHUB_EVENT_PATH=/github/event.json \
     -e GITHUB_WORKSPACE=/src -e GITHUB_STEP_SUMMARY=/github/summary \
     -e OPENCTEM_FAIL_ON="$fail_on" -e OPENCTEM_DIFF="$diff_in" -e OPENCTEM_SAST_RULES="$sast_rules" \
+    -e OPENCTEM_SECRETS_HISTORY="$history_in" \
     "${report_env[@]}" "${net_args[@]}" "${ca_args[@]}" "${snippet_args[@]}" \
     "$image" "$@"
 }

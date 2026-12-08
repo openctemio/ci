@@ -82,6 +82,7 @@ Inputs of both the action and the reusable workflow:
 | `target` | `.` | directory to scan, inside the checkout |
 | `image` | | image to scan (`container`) |
 | `fail-on` | | local gate threshold when the platform gate cannot decide |
+| `secrets-history` | `change` | `all`: outside a pull request the secrets scan covers every commit of the history ([below](#scheduled-scan-of-the-whole-history)); the reusable workflow then clones the full history for the secrets job |
 | `enforce` | `true` | `false`: a failing gate does not fail the job (a scan error still does), and a job with `tenant-id` but no OIDC token runs as a scan only instead of failing |
 | `upload-sarif` | `false` | upload SARIF to GitHub code scanning (`security-events: write`) |
 | `image-tag` | the action or workflow version, else `edge` | image tag |
@@ -105,6 +106,48 @@ Inputs of the action only:
 Outputs of the action: `exit-code` (0 pass, 1 gate failed, 2 a scan cannot
 be trusted), `sarif-dir`, `status-dir`. The reusable workflow outputs
 `exit-code`.
+
+## Scheduled scan of the whole history
+
+A secret that was committed and later removed from the files is still in the
+repository's history, and in every clone of it. Pull requests scan only their
+own commits and branch pushes scan the checked-out files, so an old leak is
+never seen. Run a scheduled workflow that scans every commit:
+
+```yaml
+name: OpenCTEM secrets history
+on:
+  schedule:
+    - cron: '17 3 * * 0'   # weekly
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+  security-events: write
+jobs:
+  history:
+    uses: openctemio/ci/.github/workflows/scan.yml@v0.6.0
+    with:
+      capabilities: secrets
+      secrets-history: all
+      enforce: false        # report; do not mark the schedule red
+      api-url: https://openctem.example.com
+      tenant-id: <organization id>
+```
+
+- The reusable workflow clones the full history for the secrets job. With the
+  action, check out with `fetch-depth: 0`; a shallow clone is scanned with a
+  warning, and only its commits are covered.
+- A schedule runs on the default branch, so OpenCTEM records the run as a
+  full scan of the default branch, not a diff. A secret found only in an old
+  commit is a finding like any other: rotate it, then close it. A later scan
+  of the files that no longer sees it marks it as not observed; it is never
+  closed for that.
+- The trust configuration must admit the `schedule` event (leave **Events**
+  empty, or add it).
+- A large history takes longer: raise the job's `timeout-minutes` if needed.
+- Raw secret values never leave the job: the results are masked and keyed as
+  in every other scan.
 
 ## Security notes
 

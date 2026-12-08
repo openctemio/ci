@@ -280,6 +280,32 @@ func TestSecretsDiffAware(t *testing.T) {
 	}
 }
 
+// AllHistory scans every commit (git mode, no range) with the same
+// hardening; a pull request's merge base still wins.
+func TestSecretsAllHistory(t *testing.T) {
+	secrets := capOf(t, "secrets")
+	argv, _, err := Command(secrets, Options{AllHistory: true}, "/tmp/x/report.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if argv[1] != "git" || strings.Contains(strings.Join(argv, " "), "--log-opts") {
+		t.Fatalf("all-history argv = %v", argv)
+	}
+	if !hasFlagValue(argv, "--gitleaks-ignore-path", "/tmp/x") || !slicesContains(argv, "--ignore-gitleaks-allow") || slicesContains(argv, "--verbose") {
+		t.Fatalf("hardening lost in all-history mode: %v", argv)
+	}
+	base := strings.Repeat("c", 40)
+	argv, _, _ = Command(secrets, Options{AllHistory: true, BaselineCommit: base}, "/tmp/x/report.json")
+	if !slicesContains(argv, "--log-opts="+base+"..HEAD") {
+		t.Fatalf("a pull request scanned the whole history: %v", argv)
+	}
+	// Other capabilities ignore it.
+	argv, _, _ = Command(capOf(t, "sca"), Options{AllHistory: true}, "/tmp/x/report.json")
+	if argv[0] != "trivy" || argv[1] != "fs" {
+		t.Fatalf("sca: %v", argv)
+	}
+}
+
 func slicesContains(s []string, v string) bool {
 	for _, x := range s {
 		if x == v {
