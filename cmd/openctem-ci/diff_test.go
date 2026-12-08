@@ -47,6 +47,11 @@ func TestBaselineCommit(t *testing.T) {
 	if sha, _ := baselineCommit(ctx, "auto", pr, gl, fakeGit(nil)); sha != "" {
 		t.Fatalf("gitlab merge base missing from the clone: %q", sha)
 	}
+	// A tag pipeline is scanned in full, and the log says how it is judged.
+	if sha, note := baselineCommit(ctx, "auto", ciinfo.Info{Tag: "v1.2.0", Workspace: "/w"}, none, fakeGit(nil)); sha != "" ||
+		!strings.Contains(note, "tag pipeline") || !strings.Contains(note, "default branch") {
+		t.Fatalf("tag: %q %q", sha, note)
+	}
 	// Full scans: off, not a pull request, a fork, a hostile target branch.
 	for name, c := range map[string]struct {
 		mode string

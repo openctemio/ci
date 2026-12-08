@@ -77,6 +77,31 @@ one removed is not seen. The reusable workflow checks out the full history
 for the secrets job on pull requests; with the action in your own job, use
 `fetch-depth: 0` on `actions/checkout`.
 
+## Tag pushes
+
+The action and the reusable workflow run on whatever events the calling
+workflow lists. To scan tags, add them to its trigger:
+
+```yaml
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+```
+
+A tag run:
+
+- It scans in full: there is no merge request to compare with, and the
+  secrets job scans the checked-out files.
+- OpenCTEM records it as a run on the tag, not on a branch, and judges what
+  is new against the default branch: a finding counts as new when it is not
+  open there (and, with a gate baseline, not in the baseline). If the default
+  branch was never scanned, every finding counts as new.
+- Its report never closes a finding and never records a gate baseline: it
+  is sent as partial coverage.
+- The trust configuration must admit the tag (`refs/tags/v*`, or leave
+  **Branches and tags** empty).
+
 ## Inputs
 
 Inputs of both the action and the reusable workflow:

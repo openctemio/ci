@@ -22,6 +22,9 @@ variables:
   OPENCTEM_API_URL: ""
   OPENCTEM_TENANT_ID: ""
   OPENCTEM_FAIL_ON: ""
+  # "true" also scans tag pipelines: in full, judged against the default
+  # branch (docs/gitlab.md#tag-pipelines).
+  OPENCTEM_SCAN_TAGS: "false"
   # The capabilities the gate requires. To leave one out, turn its job off
   # (rules: - when: never) and drop it here.
   OPENCTEM_CAPABILITIES: "sast,sca,secrets,iac"
@@ -62,6 +65,7 @@ openctem-sast:
     - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
       when: never
     - if: $CI_COMMIT_BRANCH
+    - if: $CI_COMMIT_TAG && $OPENCTEM_SCAN_TAGS == "true"
 
 openctem-sca:
   stage: test
@@ -98,6 +102,7 @@ openctem-sca:
     - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
       when: never
     - if: $CI_COMMIT_BRANCH
+    - if: $CI_COMMIT_TAG && $OPENCTEM_SCAN_TAGS == "true"
 
 openctem-secrets:
   stage: test
@@ -131,6 +136,7 @@ openctem-secrets:
     - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
       when: never
     - if: $CI_COMMIT_BRANCH
+    - if: $CI_COMMIT_TAG && $OPENCTEM_SCAN_TAGS == "true"
 
 openctem-iac:
   stage: test
@@ -167,6 +173,7 @@ openctem-iac:
     - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
       when: never
     - if: $CI_COMMIT_BRANCH
+    - if: $CI_COMMIT_TAG && $OPENCTEM_SCAN_TAGS == "true"
 
 # Judges every capability job above in one OpenCTEM run. A capability
 # that did not report (failed, cancelled, not uploaded) fails the gate.
@@ -202,4 +209,6 @@ openctem-gate:
     - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
       when: never
     - if: $CI_COMMIT_BRANCH
+      when: always
+    - if: $CI_COMMIT_TAG && $OPENCTEM_SCAN_TAGS == "true"
       when: always

@@ -34,7 +34,10 @@ type Info struct {
 	// Repository is the canonical name: host/owner/name (github.com/o/r).
 	Repository string
 	Branch     string
-	Commit     string
+	// Tag is the tag a tag pipeline builds ("" otherwise; GitHub and
+	// GitLab). A tag run has no branch.
+	Tag    string
+	Commit string
 	// DefaultBranch of the repository, when the CI system says.
 	DefaultBranch string
 	// PullRequest is the pull or merge request number ("" outside one).
@@ -91,6 +94,8 @@ func github(getenv func(string) string) Info {
 		i.TargetBranch = getenv("GITHUB_BASE_REF")
 	case strings.HasPrefix(ref, "refs/heads/"):
 		i.Branch = strings.TrimPrefix(ref, "refs/heads/")
+	case strings.HasPrefix(ref, "refs/tags/"):
+		i.Tag = strings.TrimPrefix(ref, "refs/tags/")
 	}
 	ev := readGitHubEvent(getenv("GITHUB_EVENT_PATH"))
 	i.DefaultBranch = ev.Repository.DefaultBranch
@@ -154,6 +159,7 @@ func gitlab(getenv func(string) string) Info {
 		Event:         getenv("CI_PIPELINE_SOURCE"),
 	}
 	i.Branch = nonEmpty(getenv("CI_COMMIT_BRANCH"), getenv("CI_MERGE_REQUEST_SOURCE_BRANCH_NAME"))
+	i.Tag = getenv("CI_COMMIT_TAG")
 	if iid := getenv("CI_MERGE_REQUEST_IID"); iid != "" {
 		i.PullRequest = iid
 		i.TargetBranch = getenv("CI_MERGE_REQUEST_TARGET_BRANCH_NAME")
