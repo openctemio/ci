@@ -70,6 +70,13 @@ checkout the scan runs in full and says so. `diff: off` (or
 `OPENCTEM_DIFF=off`) always scans in full. Default-branch runs always scan
 in full, which keeps OpenCTEM's baseline complete.
 
+On pull requests `secrets` scans the commits the pull request adds, which
+needs the history too: with a shallow checkout it falls back to scanning the
+files of the checkout, so a secret that an earlier commit added and a later
+one removed is not seen. The reusable workflow checks out the full history
+for the secrets job on pull requests; with the action in your own job, use
+`fetch-depth: 0` on `actions/checkout`.
+
 ## Inputs
 
 Inputs of both the action and the reusable workflow:

@@ -146,10 +146,11 @@ jobs:
         with:
           path: src
           persist-credentials: false
-          # Full history for a pull request's sast job (the diff-aware scan
-          # needs the merge base with the target branch) and for a secrets
-          # job that scans every commit (secrets-history: all).
-          fetch-depth: ${{ ((matrix.capability == 'sast' && startsWith(github.event_name, 'pull_request')) || (matrix.capability == 'secrets' && inputs.secrets-history == 'all')) && '0' || '1' }}
+          # Full history for a pull request's sast and secrets jobs: sast needs
+          # the merge base with the target branch, secrets scans the commits
+          # the pull request adds (with a depth-1 clone it falls back to
+          # scanning the files of the checkout).
+          fetch-depth: ${{ ((matrix.capability == 'sast' || matrix.capability == 'secrets') && startsWith(github.event_name, 'pull_request')) && '0' || '1' }}
       - name: Check out openctemio/ci at this workflow's commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
