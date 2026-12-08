@@ -518,8 +518,20 @@ func lookPath(name string, env []string) (string, error) {
 			return p, nil
 		}
 	}
-	return "", fmt.Errorf("%s is not installed (not found on PATH); use the ghcr.io/openctemio/ci-%s image", name, name)
+	return "", &toolMissingError{name: name}
 }
+
+// ErrToolMissing: the capability's tool is not installed on the runner (not
+// on PATH). The scan fails; it is never skipped as if it were clean.
+var ErrToolMissing = errors.New("the tool is not installed")
+
+type toolMissingError struct{ name string }
+
+func (e *toolMissingError) Error() string {
+	return fmt.Sprintf("%s is not installed (not found on PATH); use the ghcr.io/openctemio/ci-%s image", e.name, e.name)
+}
+
+func (e *toolMissingError) Is(target error) bool { return target == ErrToolMissing }
 
 func readBounded(path string) ([]byte, error) {
 	f, err := os.Open(path) // #nosec G304 -- our own private temp file

@@ -105,6 +105,36 @@ func TestToolCrashIsAFailedCapability(t *testing.T) {
 	}
 }
 
+// A tool that is not installed on the runner: the capability fails with its
+// own reason word, so the console can say "install it or use the image"
+// instead of pointing at the job log.
+func TestToolMissingIsAFailedCapability(t *testing.T) {
+	h := setup(t)
+	h.env["PATH"] = t.TempDir() // no tool on PATH
+	path := filepath.Join(h.out, "sca.status.json")
+	code, _, stderr := h.run("scan", "--capability", "sca", "--status", path)
+	if code != 2 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	if !strings.Contains(stderr, "trivy is not installed") || !strings.Contains(stderr, "ghcr.io/openctemio/ci-trivy") {
+		t.Fatalf("the log does not say what to do: %s", stderr)
+	}
+	st := readStatusFile(t, path)
+	if st.OK || st.Upload != uploadFailed || st.UploadReason != "scan_failed" || st.ErrorClass != "tool_missing" {
+		t.Fatalf("%+v", st)
+	}
+	if len(h.p.uploads) != 0 {
+		t.Fatal("a scan without its tool uploaded a report (it would look clean)")
+	}
+	caps := lastCapabilities(t, h.p)
+	if len(caps) != 1 || caps[0].Name != "sca" || caps[0].State != "failed" || caps[0].Reason != "tool_missing" {
+		t.Fatalf("%+v", caps)
+	}
+	if h.p.evaluates[0]["scan_failures"] != 1 {
+		t.Fatalf("%v", h.p.evaluates)
+	}
+}
+
 const trivyPartial = `{"SchemaVersion":2,"ArtifactName":".","ArtifactType":"filesystem","Results":[{"Target":"package-lock.json",` +
 	`"Class":"lang-pkgs","Type":"npm","Vulnerabilities":[{"VulnerabilityID":"CVE-2021-23337","PkgName":"lodash",` +
 	`"InstalledVersion":"4.17.15","FixedVersion":"4.17.21","Severity":"HIGH","Title":"lodash: command injection"}]}]}`

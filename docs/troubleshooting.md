@@ -24,6 +24,18 @@ pass `--no-push`, or set `OPENCTEM_ENFORCE=false` (`enforce: false` in the
 GitHub action). A missing `OPENCTEM_API_URL` fails the same way. The status
 file records `upload: not_uploaded` with `upload_reason: no_oidc`.
 
+## A tool is not installed
+
+`trivy is not installed (not found on PATH); use the ghcr.io/openctemio/ci-trivy
+image` (exit 2): the job runs `openctem-ci` in an image without the
+capability's tool, for example a sca job on the `ci-betterleaks` image, or a
+custom image that left a tool out. The scan fails; it is never skipped as if
+it were clean. The status file and the verdict request record the capability
+as `failed` with the reason `tool_missing`, and OpenCTEM shows the pipeline
+as Degraded with that reason. Run each capability on its own image (see
+[images.md](images.md)), or install the tool in your image. Only absolute
+`PATH` entries are searched.
+
 ## trivy cache inside the checkout
 
 `the trivy cache directory is inside the checkout` (exit 2): `TRIVY_CACHE_DIR`
