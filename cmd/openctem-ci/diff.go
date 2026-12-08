@@ -72,6 +72,12 @@ func baselineCommit(ctx context.Context, mode string, info ciinfo.Info, getenv f
 		return "", "full scan (--diff off)"
 	}
 	if info.PullRequest == "" {
+		if info.Tag != "" {
+			// A tag has no merge request to compare with: it is scanned in
+			// full, and OpenCTEM judges what is new against the default
+			// branch (a tag run never resolves or baselines anything).
+			return "", "full scan (tag pipeline: OpenCTEM judges new findings against the default branch)"
+		}
 		return "", "full scan (not a pull or merge request)"
 	}
 	if info.Fork {
