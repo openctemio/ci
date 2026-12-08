@@ -131,6 +131,44 @@ Outputs of the action: `exit-code` (0 pass, 1 gate failed, 2 a scan cannot
 be trusted), `sarif-dir`, `status-dir`. The reusable workflow outputs
 `exit-code`.
 
+## Trivy database cache
+
+The `sca`, `iac` and `container` capabilities run trivy, which needs its
+vulnerability database (and, for `iac`, its checks bundle). The action keeps
+them between runs with no setup:
+
+| | |
+|---|---|
+| Path on the runner | `$RUNNER_TEMP/openctem-trivy-cache`, mounted as the image's trivy cache directory (`/home/openctem/.cache/trivy`): outside the checkout, so a pull request cannot commit a database the scan would trust |
+| Cache key | `openctem-trivy-<runner OS>-<run id>`, restored from the newest `openctem-trivy-<runner OS>-` entry. Every run saves its own entry; GitHub removes the oldest when the repository's cache is full |
+| When it is used | whenever `capabilities` includes `sca`, `iac`, `container` or `all`, in the action and in each job of the reusable workflow |
+| Freshness | trivy downloads a newer database when the cached one is due for an update, so a restored cache never pins an old database |
+
+A cache saved by a pull request run is visible only to that pull request
+(GitHub scopes caches to the branch that saved them), so it cannot change
+what a default-branch run scans.
+
+**Air-gapped or self-hosted runners without internet.** The action passes
+only its own variables into the scanner container, so `TRIVY_*` variables set
+on the job do not reach trivy. On such runners run the image directly, as for
+[other CI systems](other-ci.md), with your mirror of the databases:
+
+```bash
+docker run --rm --read-only --tmpfs /tmp \
+  --user "$(id -u):$(id -g)" --tmpfs "/home/openctem:uid=$(id -u),gid=$(id -g)" \
+  -e OPENCTEM_WORKSPACE=/src -v "$GITHUB_WORKSPACE:/src:ro" \
+  -e TRIVY_CACHE_DIR=/trivy-cache -v /srv/trivy-cache:/trivy-cache \
+  -e TRIVY_DB_REPOSITORY=registry.example.com/aquasec/trivy-db:2 \
+  -e TRIVY_JAVA_DB_REPOSITORY=registry.example.com/aquasec/trivy-java-db:1 \
+  ghcr.io/openctemio/ci-trivy:v0.6.0 scan --capability sca --no-push --fail-on high
+```
+
+Mirror `mirror.gcr.io/aquasec/trivy-db:2` (and `trivy-java-db:1` for Java)
+into a registry the runner reaches, or keep a populated cache volume and set
+`TRIVY_SKIP_DB_UPDATE=true`. To report to OpenCTEM from such a job, pass the
+reporting variables as in [other-ci.md](other-ci.md). GitLab:
+[Air-gapped runners](gitlab.md#air-gapped-runners).
+
 ## Security notes
 
 - **No stored key.** The job's OIDC token is exchanged for a run token of at

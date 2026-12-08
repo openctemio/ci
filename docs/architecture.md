@@ -261,7 +261,7 @@ as fixed words (never free text):
 |---|---|
 | `upload` | `uploaded`; `not_uploaded` (the job should have reported); `skipped` (the job does not report) |
 | `upload_reason` | `http_<status>`, `refused`, `timeout`, `network`, `scan_failed`, `no_oidc`, `not_configured` (not uploaded); `no_tenant`, `no_push`, `fork`, and `no_oidc` with `OPENCTEM_ENFORCE=false` (skipped) |
-| `error_class` | for a failed scan: `scan_failed`, `timeout`, `redaction_failed`, `cache_in_checkout`, `no_oidc`, `not_configured` |
+| `error_class` | for a failed scan: `scan_failed`, `timeout`, `redaction_failed`, `cache_in_checkout`, `tool_missing` (the capability's tool is not installed on the runner), `no_oidc`, `not_configured` |
 | `partial` | the tool failed after writing a report, and what it found was uploaded marked partial |
 
 The verdict request (`gate`, or a job that is its own gate) carries

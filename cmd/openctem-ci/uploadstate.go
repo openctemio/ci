@@ -76,6 +76,8 @@ func errorClass(err error) string {
 		return "timeout"
 	case errors.Is(err, scanner.ErrCacheInCheckout):
 		return "cache_in_checkout"
+	case errors.Is(err, scanner.ErrToolMissing):
+		return "tool_missing"
 	}
 	return "scan_failed"
 }

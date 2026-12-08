@@ -2,6 +2,7 @@ package scanner
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -166,6 +167,24 @@ func TestRunFailsWithoutReport(t *testing.T) {
 	_, err := Run(context.Background(), capOf(t, "sca"), Options{Target: t.TempDir(),
 		Environ: func() []string { return []string{"PATH=" + bin + ":/usr/bin:/bin"} }})
 	if err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestRunToolMissing(t *testing.T) {
+	_, err := Run(context.Background(), capOf(t, "sca"), Options{Target: t.TempDir(),
+		Environ: func() []string { return []string{"PATH=" + t.TempDir()} }})
+	if !errors.Is(err, ErrToolMissing) || !strings.Contains(err.Error(), "trivy is not installed") {
+		t.Fatalf("%v", err)
+	}
+	// A tool that is installed but fails is not "missing".
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "trivy"), []byte("#!/bin/sh\nexit 3\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, err = Run(context.Background(), capOf(t, "sca"), Options{Target: t.TempDir(),
+		Environ: func() []string { return []string{"PATH=" + bin + ":/usr/bin:/bin"} }})
+	if err == nil || errors.Is(err, ErrToolMissing) {
 		t.Fatalf("%v", err)
 	}
 }
