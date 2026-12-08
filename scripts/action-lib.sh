@@ -61,3 +61,18 @@ ca_bundle_args() {
   fi
   printf -- '-v\n%s:/etc/openctem/ca.pem:ro\n-e\nSSL_CERT_FILE=/etc/openctem/ca.pem\n-e\nREQUESTS_CA_BUNDLE=/etc/openctem/ca.pem\n' "$ws/$rel"
 }
+
+# trivy_db_args <reference> prints the docker arguments that pass the
+# trivy-db-repository input to the scanner container as TRIVY_DB_REPOSITORY (a
+# mirror of trivy's vulnerability database for runners that cannot reach the
+# public registry), or fails (status 1, message on stderr) for a value that is
+# not an OCI reference. Empty value: nothing, so trivy keeps its default.
+trivy_db_args() {
+  local ref="$1"
+  [ -n "$ref" ] || return 0
+  if [[ ! "$ref" =~ ^[A-Za-z0-9][A-Za-z0-9./:@_-]*$ ]]; then
+    echo "trivy-db-repository must be an OCI reference such as registry.example.com/aquasec/trivy-db:2" >&2
+    return 1
+  fi
+  printf -- '-e\nTRIVY_DB_REPOSITORY=%s\n' "$ref"
+}
