@@ -49,6 +49,7 @@ type scanFlags struct {
 	timeout       time.Duration
 	diff          string
 	onUploadError string
+	history       string
 }
 
 func cmdScan(ctx context.Context, args []string, stdout, stderr io.Writer, e env) int {
@@ -69,6 +70,7 @@ func cmdScan(ctx context.Context, args []string, stdout, stderr io.Writer, e env
 	fs.BoolVar(&f.aggregate, "aggregate", false, "report into the run shared by all capability jobs of this pipeline; a final 'gate' job decides")
 	fs.DurationVar(&f.timeout, "timeout", 30*time.Minute, "tool timeout")
 	fs.StringVar(&f.diff, "diff", nonEmptyEnv(e.getenv("OPENCTEM_DIFF"), "auto"), "on a pull or merge request: auto (sast: only findings new since the merge base; secrets: only the change's commits) or off (full scan)")
+	fs.StringVar(&f.history, "secrets-history", nonEmptyEnv(e.getenv("OPENCTEM_SECRETS_HISTORY"), "change"), "secrets outside a pull or merge request: change (the checked-out files) or all (every commit of the history; for a scheduled pipeline with the full clone)")
 	fs.StringVar(&f.onUploadError, "on-upload-error", e.getenv("OPENCTEM_ON_UPLOAD_ERROR"), "warn or fail when the results cannot be uploaded or the verdict cannot be read (default: an OpenCTEM outage warns and the job passes; any other error fails, except with --aggregate, where the gate job uploads what is pending)")
 	if err := fs.Parse(args); err != nil {
 		return gate.ExitError
@@ -87,6 +89,10 @@ func cmdScan(ctx context.Context, args []string, stdout, stderr io.Writer, e env
 	}
 	if f.diff != "auto" && f.diff != "off" {
 		_, _ = fmt.Fprintf(stderr, "Error: --diff must be auto or off\n")
+		return gate.ExitError
+	}
+	if f.history = strings.ToLower(f.history); f.history != "change" && f.history != "all" {
+		_, _ = fmt.Fprintf(stderr, "Error: --secrets-history must be change or all\n")
 		return gate.ExitError
 	}
 	if f.failOn != "" && !gate.ValidThreshold(f.failOn) {
@@ -170,6 +176,10 @@ func (s *scanJob) run(ctx context.Context) int {
 		baseline, note = baselineCommit(ctx, s.f.diff, s.info, s.e.getenv, s.git())
 		s.logf("[%s] %s", s.c.Tool, note)
 	}
+	allHistory, err := s.allHistory(ctx, targetRel)
+	if err != nil {
+		return s.fail(ctx, err)
+	}
 
 	rules := strings.TrimSpace(s.f.sastRules)
 	if rules == "" && strings.TrimSpace(s.f.semgrepConfig) != "" {
@@ -178,7 +188,7 @@ func (s *scanJob) run(ctx context.Context) int {
 	}
 	start := time.Now()
 	res, err := scanner.Run(ctx, s.c, scanner.Options{Target: targetAbs, Root: s.info.Workspace, Image: strings.TrimSpace(s.f.image),
-		SASTRules: rules, BaselineCommit: baseline, Timeout: s.f.timeout, Environ: s.e.environ, Stderr: s.stderr})
+		SASTRules: rules, BaselineCommit: baseline, AllHistory: allHistory, Timeout: s.f.timeout, Environ: s.e.environ, Stderr: s.stderr})
 	// toolErr: the tool failed but wrote a report. What it found is kept,
 	// marked partial, and the scan still fails: a crash is never "clean".
 	toolErr := err
@@ -299,6 +309,33 @@ func (s *scanJob) run(ctx context.Context) int {
 		return gate.ExitPass
 	}
 	return s.localGate("")
+}
+
+// allHistory reports whether a secrets scan covers every commit of the
+// history (--secrets-history all): only outside a pull or merge request,
+// which scans its own commits, and only for the whole repository.
+func (s *scanJob) allHistory(ctx context.Context, targetRel string) (bool, error) {
+	if s.c.Name != "secrets" || s.f.history != "all" {
+		return false, nil
+	}
+	if targetRel != "." {
+		return false, errors.New("--secrets-history all scans the whole repository: remove --target")
+	}
+	if s.info.PullRequest != "" {
+		s.logf("[%s] --secrets-history all is not used on a pull or merge request: it scans the change's commits", s.c.Tool)
+		return false, nil
+	}
+	dir := s.info.Workspace
+	n, err := s.git()(ctx, dir, "rev-list", "--count", "HEAD")
+	if err != nil {
+		return false, errors.New("--secrets-history all needs the git history of the checkout, and git could not read it")
+	}
+	s.logf("[%s] every commit of the history (%s commits reachable from HEAD), not only the checked-out files", s.c.Tool, n)
+	if sh, err := s.git()(ctx, dir, "rev-parse", "--is-shallow-repository"); err == nil && sh == "true" {
+		s.warnf("the clone is shallow: only the fetched commits are scanned. Clone the full history " +
+			"(GitLab: GIT_DEPTH: \"0\"; GitHub: actions/checkout with fetch-depth: 0)")
+	}
+	return true, nil
 }
 
 // openRun decides whether the results go to the platform: only with an
