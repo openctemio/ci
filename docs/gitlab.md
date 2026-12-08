@@ -79,6 +79,30 @@ per repository (`missing_capability`).
 The jobs run in merge request pipelines and in branch pipelines, and not
 twice for a branch with an open merge request.
 
+## Tag pipelines
+
+The jobs do not run in tag pipelines unless you ask: a tag usually points at
+a commit the default branch pipeline already scanned, and existing release
+pipelines should not gain jobs on an upgrade. To scan tags, set:
+
+```yaml
+variables:
+  OPENCTEM_SCAN_TAGS: "true"
+```
+
+A tag pipeline then runs every job of the template:
+
+- It scans in full: there is no merge request to compare with, and the
+  secrets job scans the checked-out files.
+- OpenCTEM records it as a run on the tag, not on a branch, and judges what
+  is new against the default branch: a finding counts as new when it is not
+  open there (and, with a gate baseline, not in the baseline). If the default
+  branch was never scanned, every finding counts as new.
+- Its report never closes a finding and never records a gate baseline: it
+  is sent as partial coverage.
+- The trust configuration must admit the tag (`refs/tags/v*`, or leave
+  **Branches and tags** empty).
+
 ## Diff-aware sast
 
 In a merge request pipeline `openctem-sast` reports only findings new since
