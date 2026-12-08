@@ -51,6 +51,10 @@ type Options struct {
 	// (betterleaks git --log-opts=<base>..HEAD). Anything but a commit id
 	// is ignored and the scan is full.
 	BaselineCommit string
+	// AllHistory: secrets scans every commit reachable from HEAD (betterleaks
+	// git, no range) instead of the checked-out files. A BaselineCommit
+	// takes precedence: a pull request scans only its own commits.
+	AllHistory bool
 	// Timeout of the tool (default 30 minutes).
 	Timeout time.Duration
 	// Getenv reads the environment passed on (filtered) to the tool.
@@ -272,11 +276,16 @@ func Command(c capability.Capability, opts Options, out string) ([]string, impor
 		// an ignore file committed in the scanned tree is not read
 		// (repoFilesIgnored).
 		mode := []string{"betterleaks", "dir", target}
-		if CommitID(opts.BaselineCommit) {
+		switch {
+		case CommitID(opts.BaselineCommit):
 			// A pull or merge request: only the commits the change adds,
 			// every one of them (a secret added then removed in the same
 			// change is still leaked in its history).
 			mode = []string{"betterleaks", "git", target, "--log-opts=" + opts.BaselineCommit + "..HEAD"}
+		case opts.AllHistory:
+			// A scheduled scan of the whole history: a secret removed from
+			// the files is still leaked in every clone of the repository.
+			mode = []string{"betterleaks", "git", target}
 		}
 		return append(mode, "--report-format", "json", "--report-path", out,
 			"--exit-code", "0", "--no-banner", "--ignore-gitleaks-allow",

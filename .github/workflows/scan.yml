@@ -59,6 +59,10 @@ on:
         description: 'sast on a pull request: auto (only findings new since the merge base) or off (full scan)'
         type: string
         default: 'auto'
+      secrets-history:
+        description: 'secrets outside a pull request: change (the checked-out files) or all (every commit of the history, for a scheduled workflow; the secrets job then clones the full history)'
+        type: string
+        default: 'change'
       enforce:
         description: 'Fail the workflow when the gate fails (a scan error always fails)'
         type: boolean
@@ -142,9 +146,10 @@ jobs:
         with:
           path: src
           persist-credentials: false
-          # Full history for a pull request's sast job: the diff-aware scan
-          # needs the merge base with the target branch.
-          fetch-depth: ${{ (matrix.capability == 'sast' && startsWith(github.event_name, 'pull_request')) && '0' || '1' }}
+          # Full history for a pull request's sast job (the diff-aware scan
+          # needs the merge base with the target branch) and for a secrets
+          # job that scans every commit (secrets-history: all).
+          fetch-depth: ${{ ((matrix.capability == 'sast' && startsWith(github.event_name, 'pull_request')) || (matrix.capability == 'secrets' && inputs.secrets-history == 'all')) && '0' || '1' }}
       - name: Check out openctemio/ci at this workflow's commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -167,6 +172,7 @@ jobs:
           oidc-audience: ${{ inputs.oidc-audience }}
           fail-on: ${{ inputs.fail-on }}
           diff: ${{ inputs.diff }}
+          secrets-history: ${{ inputs.secrets-history }}
           code-snippets: ${{ inputs.code-snippets }}
           upload-sarif: ${{ inputs.upload-sarif }}
           image-tag: ${{ needs.plan.outputs.tag }}
