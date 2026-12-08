@@ -110,6 +110,7 @@ Inputs of both the action and the reusable workflow:
 | `secrets-history` | `change` | `all`: outside a pull request the secrets scan covers every commit of the history ([below](#scheduled-scan-of-the-whole-history)); the reusable workflow then clones the full history for the secrets job |
 | `enforce` | `true` | `false`: a failing gate does not fail the job (a scan error still does), and a job with `tenant-id` but no OIDC token runs as a scan only instead of failing |
 | `upload-sarif` | `false` | upload SARIF to GitHub code scanning (`security-events: write`) |
+| `trivy-db-repository` | | air-gapped runners: an OCI reference of a mirror of trivy's vulnerability database, for example `registry.example.com/aquasec/trivy-db:2`. Sets `TRIVY_DB_REPOSITORY` for the `sca`, `iac` and `container` scans; empty keeps trivy's default. The mirror must be reachable from the runner (`ca-bundle` covers a private CA) |
 | `image-tag` | the action or workflow version, else `edge` | image tag |
 | `scanner-image` | | run this image for every capability instead of the per-tool images (testing a build) |
 | `verify-signature` | `true` | resolve the tag to a digest, verify its cosign signature, run the digest |

@@ -147,6 +147,10 @@ ca_out="$(ca_bundle_args "${GITHUB_WORKSPACE}" "$ca_bundle_in")" || die "ca-bund
 snippet_args=()
 snippet_out="$(code_snippets_args "${INPUT_CODE_SNIPPETS:-}")" || die "code-snippets must be true or false"
 [ -z "$snippet_out" ] || mapfile -t snippet_args <<<"$snippet_out"
+# trivy-db-repository reaches trivy as TRIVY_DB_REPOSITORY (empty: trivy's default).
+trivy_args=()
+trivy_out="$(trivy_db_args "${INPUT_TRIVY_DB_REPOSITORY:-}")" || die "trivy-db-repository must be an OCI reference such as registry.example.com/aquasec/trivy-db:2"
+[ -z "$trivy_out" ] || mapfile -t trivy_args <<<"$trivy_out"
 
 run_ci() {
   local image="$1"
@@ -163,7 +167,7 @@ run_ci() {
     -e GITHUB_WORKSPACE=/src -e GITHUB_STEP_SUMMARY=/github/summary \
     -e OPENCTEM_FAIL_ON="$fail_on" -e OPENCTEM_DIFF="$diff_in" -e OPENCTEM_SAST_RULES="$sast_rules" \
     -e OPENCTEM_SECRETS_HISTORY="$history_in" \
-    "${report_env[@]}" "${net_args[@]}" "${ca_args[@]}" "${snippet_args[@]}" \
+    "${report_env[@]}" "${net_args[@]}" "${ca_args[@]}" "${snippet_args[@]}" "${trivy_args[@]}" \
     "$image" "$@"
 }
 
