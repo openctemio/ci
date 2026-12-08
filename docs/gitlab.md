@@ -140,6 +140,13 @@ the runner's `config.toml`) and set `TRIVY_CACHE_DIR: /cache/trivy` on the
 trivy jobs. A pipeline copied from an earlier template that sets
 `TRIVY_CACHE_DIR: $CI_PROJECT_DIR/.openctem-trivy-cache` must drop it.
 
+There is no cache key to choose: the volume is one directory per runner,
+shared by the trivy jobs on it, and trivy downloads a newer database itself
+when the one there is due for an update. On shared runners without a
+persistent volume (GitLab.com), the database is downloaded in each job. For
+runners without internet, mirror it instead ([Air-gapped
+runners](#air-gapped-runners)).
+
 ## Rollout
 
 Exit codes: 0 pass, 1 the gate failed, 2 a scan cannot be trusted. To report
