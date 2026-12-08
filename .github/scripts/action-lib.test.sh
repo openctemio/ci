@@ -65,6 +65,28 @@ rc=0
 grep -q "fetch-depth: \${{ ((matrix.capability == 'sast' || matrix.capability == 'secrets') && startsWith(github.event_name, 'pull_request')) && '0' || '1' }}" "$root/.github/workflows/scan.yml" || rc=1
 check "scan.yml: full history for secrets on pull requests" "$rc" 0
 
+# trivy-db-repository reaches trivy as TRIVY_DB_REPOSITORY, only when set.
+check "trivy db default" "$(trivy_db_args "")" ""
+check "trivy db mirror" "$(trivy_db_args registry.example.com:5000/aquasec/trivy-db:2 | tr '\n' ' ')" "-e TRIVY_DB_REPOSITORY=registry.example.com:5000/aquasec/trivy-db:2 "
+# shellcheck disable=SC2016
+for bad in "-x" "a b" 'a;b' 'a$(b)' "a
+b"; do
+  rc=0; trivy_db_args "$bad" >/dev/null 2>&1 || rc=$?
+  check "trivy db refused: $bad" "$rc" 1
+done
+rc=0
+# shellcheck disable=SC2016
+grep -q '"${trivy_args\[@\]}"' "$root/scripts/github-action.sh" || rc=1
+check "run_ci passes trivy_args" "$rc" 0
+rc=0
+# shellcheck disable=SC2016
+grep -q 'INPUT_TRIVY_DB_REPOSITORY: ${{ inputs.trivy-db-repository }}' "$root/action.yml" || rc=1
+check "action.yml maps trivy-db-repository" "$rc" 0
+rc=0
+# shellcheck disable=SC2016
+grep -q 'trivy-db-repository: ${{ inputs.trivy-db-repository }}' "$root/.github/workflows/scan.yml" || rc=1
+check "scan.yml passes trivy-db-repository" "$rc" 0
+
 # CA bundle: a file in the workspace, mounted read-only.
 ws="$(mktemp -d)"
 mkdir -p "$ws/certs"; echo pem > "$ws/certs/ca.pem"

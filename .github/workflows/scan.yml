@@ -55,6 +55,10 @@ on:
         description: 'false sends SAST and IaC results without their code (only the hash of the flagged lines); empty keeps the default (code is sent)'
         type: string
         default: ''
+      trivy-db-repository:
+        description: 'Air-gapped runners: an OCI reference of a mirror of the trivy vulnerability database (sets TRIVY_DB_REPOSITORY for sca, iac and container)'
+        type: string
+        default: ''
       diff:
         description: 'sast on a pull request: auto (only findings new since the merge base) or off (full scan)'
         type: string
@@ -175,6 +179,7 @@ jobs:
           diff: ${{ inputs.diff }}
           secrets-history: ${{ inputs.secrets-history }}
           code-snippets: ${{ inputs.code-snippets }}
+          trivy-db-repository: ${{ inputs.trivy-db-repository }}
           upload-sarif: ${{ inputs.upload-sarif }}
           image-tag: ${{ needs.plan.outputs.tag }}
           scanner-image: ${{ inputs.scanner-image }}

@@ -93,6 +93,9 @@ inputs:
   ca-bundle:
     description: 'Self-hosted runners with a private CA: a PEM file in the workspace with every CA the scan must trust (the public roots and your own); mounted read-only for the scanners and the upload'
     default: ''
+  trivy-db-repository:
+    description: 'Air-gapped runners: an OCI reference of a mirror of trivy''s vulnerability database (for example registry.example.com/aquasec/trivy-db:2); sets TRIVY_DB_REPOSITORY for the sca, iac and container scans. Empty keeps trivy''s default'
+    default: ''
 
 outputs:
   exit-code:
@@ -143,6 +146,7 @@ runs:
         INPUT_VERIFY_SIGNATURE: ${{ inputs.verify-signature }}
         INPUT_CA_BUNDLE: ${{ inputs.ca-bundle }}
         INPUT_CODE_SNIPPETS: ${{ inputs.code-snippets }}
+        INPUT_TRIVY_DB_REPOSITORY: ${{ inputs.trivy-db-repository }}
         ACTION_REF: ${{ github.action_ref }}
         OPENCTEM_API_URL: ${{ inputs.api-url }}
         OPENCTEM_TENANT_ID: ${{ inputs.tenant-id }}
