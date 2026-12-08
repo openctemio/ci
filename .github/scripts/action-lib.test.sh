@@ -62,6 +62,7 @@ check "action.yml maps code-snippets" "$rc" 0
 # trivy-db-repository reaches trivy as TRIVY_DB_REPOSITORY, only when set.
 check "trivy db default" "$(trivy_db_args "")" ""
 check "trivy db mirror" "$(trivy_db_args registry.example.com:5000/aquasec/trivy-db:2 | tr '\n' ' ')" "-e TRIVY_DB_REPOSITORY=registry.example.com:5000/aquasec/trivy-db:2 "
+# shellcheck disable=SC2016
 for bad in "-x" "a b" 'a;b' 'a$(b)' "a
 b"; do
   rc=0; trivy_db_args "$bad" >/dev/null 2>&1 || rc=$?
