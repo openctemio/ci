@@ -59,6 +59,12 @@ rc=0
 grep -q 'INPUT_CODE_SNIPPETS: ${{ inputs.code-snippets }}' "$root/action.yml" || rc=1
 check "action.yml maps code-snippets" "$rc" 0
 
+# The reusable workflow checks out full history for sast and secrets on pull requests.
+rc=0
+# shellcheck disable=SC2016
+grep -q "fetch-depth: \${{ ((matrix.capability == 'sast' || matrix.capability == 'secrets') && startsWith(github.event_name, 'pull_request')) && '0' || '1' }}" "$root/.github/workflows/scan.yml" || rc=1
+check "scan.yml: full history for secrets on pull requests" "$rc" 0
+
 # trivy-db-repository reaches trivy as TRIVY_DB_REPOSITORY, only when set.
 check "trivy db default" "$(trivy_db_args "")" ""
 check "trivy db mirror" "$(trivy_db_args registry.example.com:5000/aquasec/trivy-db:2 | tr '\n' ' ')" "-e TRIVY_DB_REPOSITORY=registry.example.com:5000/aquasec/trivy-db:2 "
