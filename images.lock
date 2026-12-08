@@ -1,8 +1,8 @@
-# The images release v0.6.0 runs (scripts/pin-images.sh). The release
-# tag points v0.6.0 and its major tag at exactly these digests.
-version v0.6.0
-ci sha256:b2666f332ba87ab09bb357b7cca5e56453f39b348c76c5ac2270ca8ff1aeec1c
-ci-opengrep sha256:3d83b56a8a02d09741519b685c2018ba15f09af17ec1acb4ec48e8c06a8d47e2
-ci-semgrep sha256:e9dd5b23dc2ea54f6d29e922d420488bef44527eb903168bf0ed4d1631afe37d
-ci-trivy sha256:8aab9e771876860143230519c6fe36bce401f4f74a045ca964bcd3de65ff7241
-ci-betterleaks sha256:a5f0d2278e4e30c050936197d00306bce5b4134d646d3473f7e76a944f79081f
+# The images release v0.7.0 runs (scripts/pin-images.sh). The release
+# tag points v0.7.0 and its major tag at exactly these digests.
+version v0.7.0
+ci sha256:4d111e83c5bba4338399e357014ad61a03d98a6b961cef28637ca1891b187289
+ci-opengrep sha256:8b21be2e7a4a27874ec163a1639be171b9ae25cef2b805b4332d61a293ee1a6c
+ci-semgrep sha256:1c61d41d59fafb5bd3a22aa972e014f583539e48d8fa9917d1cc276673092a9a
+ci-trivy sha256:ab8f925a4144a86f797abad83cd49e3868bff4947f295f06255fb7c07ab224b6
+ci-betterleaks sha256:60c17b3c6864f4025cdd45db5308a20099ff840b61a248f9bcef175385605024
