@@ -178,37 +178,25 @@ func TestUploadKnownIsBounded(t *testing.T) {
 	}
 }
 
-// A platform that pages the decided results: the client follows the cursor.
-// An older platform without the known endpoint, or one that cuts the list
-// short without a cursor, leaves the list incomplete but the upload stored.
-func TestUploadFollowsKnownPages(t *testing.T) {
-	u := &uploadServer{
-		results: func(*ctis.Report, int) (int, string) {
-			return http.StatusCreated, `{"findings_created":5,"known":` + knownJSON(0, 1) + `,"known_total":5,"known_next":"c1"}`
-		},
-		known: func(cursor string) (int, string) {
-			switch cursor {
-			case "c1":
-				return http.StatusOK, `{"known":` + knownJSON(1, 2, 3) + `,"next":"c2"}`
-			case "c2":
-				return http.StatusOK, `{"known":` + knownJSON(4) + `}`
-			}
-			return http.StatusBadRequest, `{"message":"bad cursor"}`
-		},
-	}
-	res, err := u.run(t).Upload(context.Background(), reportWith(5))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(res.Known) != 5 || res.KnownIncomplete || u.calls["known"] != 2 {
-		t.Fatalf("known %d incomplete %v pages %d", len(res.Known), res.KnownIncomplete, u.calls["known"])
-	}
-
-	old := &uploadServer{results: func(*ctis.Report, int) (int, string) {
-		return http.StatusCreated, `{"known":` + knownJSON(0) + `,"known_next":"c1"}`
-	}}
-	if res, err := old.run(t).Upload(context.Background(), reportWith(5)); err != nil || !res.KnownIncomplete || len(res.Known) != 1 {
-		t.Fatalf("older platform: %v %+v", err, res)
+// The platform sends the decided results in the upload reply and has no
+// second endpoint for the rest: a list it cut short (a flag or a cursor) is
+// reported incomplete, the upload stays stored, and the client never asks for
+// more pages.
+func TestUploadNeverPagesKnownResults(t *testing.T) {
+	for name, reply := range map[string]string{
+		"cursor": `{"known":` + knownJSON(0) + `,"known_next":"c1"}`,
+		"flag":   `{"known":` + knownJSON(0) + `,"known_truncated":true}`,
+	} {
+		u := &uploadServer{
+			results: func(*ctis.Report, int) (int, string) { return http.StatusCreated, reply },
+			known: func(string) (int, string) {
+				return http.StatusOK, `{"known":` + knownJSON(1) + `}`
+			},
+		}
+		res, err := u.run(t).Upload(context.Background(), reportWith(5))
+		if err != nil || !res.KnownIncomplete || len(res.Known) != 1 || u.calls["known"] != 0 {
+			t.Fatalf("%s: %v incomplete %v known %d calls %d", name, err, res.KnownIncomplete, len(res.Known), u.calls["known"])
+		}
 	}
 
 	capped := &uploadServer{results: func(*ctis.Report, int) (int, string) {
