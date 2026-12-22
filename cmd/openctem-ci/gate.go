@@ -144,6 +144,11 @@ func cmdGate(ctx context.Context, args []string, stdout, stderr io.Writer, e env
 		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%d\n", c.Name, c.Tool, state, st.Tally.Total())
 	}
 	_ = tw.Flush()
+	for _, c := range caps {
+		if st := statuses[c.Name]; len(st.UnusedConfig) > 0 {
+			_, _ = fmt.Fprintf(stdout, "Note: %s: %s\n", c.Name, unusedConfigNote(st.UnusedConfig))
+		}
+	}
 	for name, st := range statuses {
 		if contains(caps, name) {
 			continue

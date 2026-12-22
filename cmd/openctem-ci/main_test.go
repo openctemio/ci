@@ -139,6 +139,7 @@ func setup(t *testing.T) *harness {
 	write("betterleaks", `#!/bin/sh
 [ "$1" = version ] && { echo "betterleaks version 1.9.0"; exit 0; }
 while [ $# -gt 0 ]; do [ "$1" = "--report-path" ] && out="$2"; shift; done
+case "$out" in */check.json) echo '[{"RuleID":"github-pat","File":"sub/app.yaml"}]' > "$out"; exit 0;; esac
 cp "`+fixture+`" "$out"
 `)
 	write("trivy", "#!/bin/sh\necho 'trivy: database download failed' >&2\nexit 3\n")

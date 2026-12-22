@@ -37,6 +37,9 @@ type status struct {
 	// Partial: the tool failed, and what it found before failing was
 	// uploaded marked partial. The capability still counts as failed.
 	Partial bool `json:"partial,omitempty"`
+	// UnusedConfig names the scanner configuration and ignore files of the
+	// scanned tree. They had no effect on the results.
+	UnusedConfig []string `json:"unused_config,omitempty"`
 	// dir is where the status file was read from (not serialized).
 	dir string
 }
@@ -77,6 +80,11 @@ const (
 )
 
 var capNameRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+
+// unusedConfigRe and maxUnusedConfig bound the file names a status may hold.
+var unusedConfigRe = regexp.MustCompile(`^[a-z.-]{1,64}$`)
+
+const maxUnusedConfig = 16
 
 func writeStatus(path string, s status) error {
 	b, err := json.MarshalIndent(s, "", "  ")
@@ -152,6 +160,14 @@ func readStatus(path string) (status, error) {
 	}
 	if !validUploadState(s.Upload) || !classRe.MatchString(s.UploadReason) || !classRe.MatchString(s.ErrorClass) {
 		return s, errors.New("status file has an invalid upload state")
+	}
+	if len(s.UnusedConfig) > maxUnusedConfig {
+		return s, errors.New("status file names too many unused files")
+	}
+	for _, f := range s.UnusedConfig {
+		if !unusedConfigRe.MatchString(f) {
+			return s, errors.New("status file names an invalid unused file")
+		}
 	}
 	for k, v := range s.Tally.Severity {
 		if v < 0 || len(k) > 16 {

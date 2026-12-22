@@ -39,8 +39,9 @@ The GitHub reusable workflow checks out only this file for its gate job.
 scanned tree (`trivy.yaml`, `.trivyignore`, `.trivyignore.yaml`,
 `.gitleaks.toml`, `.betterleaks.toml`, `.gitleaksignore`,
 `.betterleaksignore`): the tree is the change under review, and a pull
-request must not be able to hide its own findings. Use an exception in this
-file instead; it is reviewed in OpenCTEM. A pipeline that needs its own
+request must not be able to hide its own findings. When the tree holds one,
+the job and the gate say so. Use an exception in this file instead; it is
+reviewed in OpenCTEM. A pipeline that needs its own
 betterleaks rules sets `BETTERLEAKS_CONFIG` (a path) or
 `BETTERLEAKS_CONFIG_TOML` (the content) in the workflow.
 

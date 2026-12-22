@@ -29,7 +29,9 @@ func historyHarness(t *testing.T) (*harness, string) {
 	}
 	bin := t.TempDir()
 	argsFile := filepath.Join(t.TempDir(), "args")
-	script := "#!/bin/sh\n[ \"$1\" = version ] && { echo 'betterleaks version 1.9.0'; exit 0; }\necho \"$@\" > " + argsFile +
+	script := "#!/bin/sh\n[ \"$1\" = version ] && { echo 'betterleaks version 1.9.0'; exit 0; }\n" +
+		"case \"$*\" in */check.json*) for a in \"$@\"; do case \"$a\" in */check.json) echo '[{\"RuleID\":\"github-pat\",\"File\":\"sub/app.yaml\"}]' > \"$a\";; esac; done; exit 0;; esac\n" +
+		"echo \"$@\" > " + argsFile +
 		"\nwhile [ $# -gt 0 ]; do [ \"$1\" = \"--report-path\" ] && out=\"$2\"; shift; done\ncp \"" + fixture + "\" \"$out\"\n"
 	if err := os.WriteFile(filepath.Join(bin, "betterleaks"), []byte(script), 0o700); err != nil {
 		t.Fatal(err)
@@ -55,9 +57,9 @@ func TestSecretsHistoryAll(t *testing.T) {
 		env  string
 		mode string
 	}{
-		"default":  {nil, "", "dir ."},
-		"flag":     {[]string{"--secrets-history", "all"}, "", "git ."},
-		"variable": {nil, "all", "git ."},
+		"default":  {nil, "", "dir "},
+		"flag":     {[]string{"--secrets-history", "all"}, "", "git "},
+		"variable": {nil, "all", "git "},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, argsFile := historyHarness(t)
@@ -69,10 +71,10 @@ func TestSecretsHistoryAll(t *testing.T) {
 				t.Fatalf("exit %d: %s", code, stderr)
 			}
 			got := readArgs(t, argsFile)
-			if !strings.HasPrefix(got, c.mode+" ") || strings.Contains(got, "--log-opts") {
+			if !strings.HasPrefix(got, c.mode) || strings.Contains(got, "..HEAD") {
 				t.Fatalf("betterleaks %s", got)
 			}
-			if c.mode == "git ." && !strings.Contains(stdout, "every commit of the history (1 commits") {
+			if c.mode == "git " && !strings.Contains(stdout, "every commit of the history (1 commits") {
 				t.Fatalf("the log does not say what was scanned: %s", stdout)
 			}
 		})
@@ -89,7 +91,7 @@ func TestSecretsHistoryAllLimits(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	if got := readArgs(t, argsFile); !strings.HasPrefix(got, "dir .") || !strings.Contains(stdout, "not used on a pull or merge request") {
+	if got := readArgs(t, argsFile); !strings.HasPrefix(got, "dir ") || !strings.Contains(stdout, "not used on a pull or merge request") {
 		t.Fatalf("merge request scanned %q: %s", got, stdout)
 	}
 
