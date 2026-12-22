@@ -59,6 +59,10 @@ jobs:
         with:
           go-version: '1.27.4'
           cache: true
+      - name: Real scanners for the tests
+        run: |
+          bash .github/scripts/real-tools.sh "$RUNNER_TEMP/real-tools"
+          echo "OPENCTEM_REAL_TOOLS=$RUNNER_TEMP/real-tools" >> "$GITHUB_ENV"
       - name: Test
         run: go test -race ./...
       - name: Build

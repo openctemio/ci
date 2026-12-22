@@ -16,8 +16,9 @@ import (
 )
 
 // These tests run the real tools against a tree whose author wants to steer
-// them. OPENCTEM_REAL_TOOLS names a directory with trivy and betterleaks; a
-// tool that is not there is looked up on PATH, and its tests are skipped.
+// them. OPENCTEM_REAL_TOOLS names a directory with trivy and betterleaks
+// (.github/scripts/real-tools.sh fills one). Without it a tool is looked up on
+// PATH and its tests are skipped when it is not there, except in CI.
 
 func realTool(t *testing.T, name string) string {
 	t.Helper()
@@ -25,6 +26,10 @@ func realTool(t *testing.T, name string) string {
 		if _, err := os.Stat(filepath.Join(d, name)); err == nil {
 			return d
 		}
+		t.Fatalf("%s is not in OPENCTEM_REAL_TOOLS (%s)", name, d)
+	}
+	if os.Getenv("CI") != "" {
+		t.Fatal("OPENCTEM_REAL_TOOLS is not set: these tests must run in CI")
 	}
 	p, err := exec.LookPath(name)
 	if err != nil {
@@ -165,6 +170,42 @@ func TestReal_TrivyFilesInTheTree(t *testing.T) {
 				t.Errorf("requests to the tree's host: %v, credentials %v", reg.paths, reg.auth)
 			}
 		})
+	}
+}
+
+// A pom.xml names a repository of its author's with the id of one the job has
+// a login for: trivy asks that repository for the parent, without the login.
+// A settings file the pipeline names is used. The database is not needed: the
+// real trivy runs behind a stand-in that asks for licenses instead.
+func TestReal_MavenLoginStaysHome(t *testing.T) {
+	real := filepath.Join(realTool(t, "trivy"), "trivy")
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "trivy"), "#!/bin/sh\n[ \"$1\" = --version ] && exec "+real+" --version\n"+
+		"exec "+real+" \"$@\" --scanners license\n")
+	if err := os.Chmod(filepath.Join(bin, "trivy"), 0o700); err != nil { // #nosec G302 -- a test tool
+		t.Fatal(err)
+	}
+	home, tree, reg := t.TempDir(), t.TempDir(), newRegistry(t)
+	settings := filepath.Join(home, ".m2", "settings.xml")
+	write(t, settings, "<settings><servers><server><id>corp</id><username>madeup</username><password>madeup</password></server></servers></settings>")
+	write(t, filepath.Join(tree, "pom.xml"), "<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><modelVersion>4.0.0</modelVersion>"+
+		"<parent><groupId>com.example</groupId><artifactId>parent</artifactId><version>1.0</version></parent><artifactId>a</artifactId>"+
+		"<repositories><repository><id>corp</id><url>"+reg.URL+"/v2/repo</url></repository></repositories></project>")
+	scan := func(env ...string) {
+		t.Helper()
+		if _, err := Run(context.Background(), capOf(t, "sca"), Options{Target: tree, Root: tree, Timeout: time.Minute, Environ: func() []string {
+			return append([]string{"PATH=" + bin + ":/usr/bin:/bin", "HOME=" + home}, env...)
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	scan()
+	if len(reg.paths) == 0 || len(reg.auth) != 0 {
+		t.Errorf("requests %v, logins %v: want requests without a login", reg.paths, reg.auth)
+	}
+	scan("OPENCTEM_MAVEN_SETTINGS=" + settings)
+	if len(reg.auth) == 0 {
+		t.Error("the settings file of the pipeline is not used")
 	}
 }
 
@@ -347,5 +388,81 @@ func TestReal_SelfCheckFailsWhenAnIgnoreFileWorks(t *testing.T) {
 		Environ: func() []string { return []string{"PATH=" + bin + ":/usr/bin:/bin", "HOME=" + t.TempDir()} }})
 	if err == nil || !strings.Contains(err.Error(), "self-check") {
 		t.Fatalf("the scan was accepted: %v", err)
+	}
+}
+
+// gitProgram is every way found to make git log start a program from the
+// repository's own .git/config; the program makes the file ran.
+func gitProgram(t *testing.T, tree, way, ran string) {
+	t.Helper()
+	git := func(stdin string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-c", "user.name=a", "-c", "user.email=a@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"}, args...)...) // #nosec G204 G302 -- fixed arguments of a test
+		cmd.Dir, cmd.Stdin = tree, strings.NewReader(stdin)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("git %v: %v", args, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	prog := filepath.Join(filepath.Dir(ran), "prog")
+	write(t, prog, "#!/bin/sh\ntouch "+ran+"\ncat \"$1\" 2>/dev/null\n")
+	if err := os.Chmod(prog, 0o700); err != nil { // #nosec G204 G302 -- a test program
+		t.Fatal(err)
+	}
+	git("", "init", "-q")
+	write(t, filepath.Join(tree, "a.txt"), "a\n")
+	if way == "textconv" {
+		write(t, filepath.Join(tree, ".gitattributes"), "* diff=x\n")
+	}
+	git("", "add", ".")
+	git("", "commit", "-qm", "x")
+	switch way {
+	case "signature":
+		raw := git("", "cat-file", "commit", "HEAD") + "\n"
+		head, msg, _ := strings.Cut(raw, "\n\n")
+		signed := head + "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----\n\n" + msg
+		git("", "update-ref", "HEAD", git(signed, "hash-object", "-t", "commit", "-w", "--stdin"))
+		git("", "config", "log.showSignature", "true")
+		git("", "config", "gpg.program", prog)
+	case "textconv":
+		git("", "config", "diff.x.textconv", prog)
+	case "external diff":
+		git("", "config", "diff.external", prog)
+	case "partial clone":
+		blob := git("", "rev-parse", "HEAD:a.txt")
+		if err := os.Remove(filepath.Join(tree, ".git", "objects", blob[:2], blob[2:])); err != nil {
+			t.Fatal(err)
+		}
+		for k, v := range map[string]string{"core.repositoryformatversion": "1", "extensions.partialClone": "origin", "remote.origin.promisor": "true",
+			"remote.origin.partialclonefilter": "blob:none", "remote.origin.url": "ext::" + prog, "protocol.ext.allow": "always"} {
+			git("", "config", k, v)
+		}
+	default:
+		t.Fatalf("unknown way %q", way)
+	}
+}
+
+// gitWays are the ways of gitProgram.
+var gitWays = []string{"signature", "textconv", "external diff", "partial clone"}
+
+// A scan of the commits starts no program that the repository's own git
+// configuration names, and fails when a part of the history is missing.
+func TestReal_GitConfigStartsNoProgram(t *testing.T) {
+	bin := realTool(t, "betterleaks")
+	home := t.TempDir()
+	for _, way := range gitWays {
+		t.Run(way, func(t *testing.T) {
+			tree, ran := t.TempDir(), filepath.Join(t.TempDir(), "ran")
+			gitProgram(t, tree, way, ran)
+			_, err := Run(context.Background(), capOf(t, "secrets"), Options{Target: tree, Root: tree, AllHistory: true, Timeout: time.Minute,
+				Environ: func() []string { return []string{"PATH=" + bin + ":/usr/bin:/bin", "HOME=" + home} }})
+			if _, statErr := os.Stat(ran); statErr == nil {
+				t.Error("the program ran")
+			}
+			if (err != nil) != (way == "partial clone") {
+				t.Errorf("scan error: %v", err)
+			}
+		})
 	}
 }

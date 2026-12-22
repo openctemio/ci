@@ -240,6 +240,48 @@ func registryLogin(environ []string, image, dir string) ([]string, error) {
 	return []string{"DOCKER_CONFIG=" + cfg}, nil
 }
 
+// mavenSettings names a Maven settings.xml for a scan of files.
+const mavenSettings = "OPENCTEM_MAVEN_SETTINGS"
+
+// fileScanHome is the home directory of a trivy run that scans files. The
+// tree decides which hosts trivy asks for a parent or a module (a pom.xml, a
+// Terraform source), and trivy sends a login of ~/.m2/settings.xml to any
+// repository a pom.xml gives the same id. So the job's home, with its Maven,
+// git and Terraform logins, is not used: only its local Maven repository is
+// linked, and the database cache stays where it was. A pipeline that needs a
+// login for private parents names a settings file in OPENCTEM_MAVEN_SETTINGS.
+func fileScanHome(environ, env []string, runDir, dir string) ([]string, error) {
+	home := filepath.Join(dir, "home")
+	m2 := filepath.Join(home, ".m2")
+	if err := os.MkdirAll(m2, 0o700); err != nil {
+		return nil, err
+	}
+	if h := envValue(env, "HOME"); h != "" {
+		if repo := filepath.Join(h, ".m2", "repository"); isDir(repo) {
+			_ = os.Symlink(repo, filepath.Join(m2, "repository")) // without it trivy asks the repositories
+		}
+	}
+	if p := envValue(environ, mavenSettings); p != "" {
+		b, err := os.ReadFile(p) // #nosec G304 G703 -- the pipeline's own path
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", mavenSettings, err)
+		}
+		if err := os.WriteFile(filepath.Join(m2, "settings.xml"), b, 0o600); err != nil { // #nosec G703 -- a file of this run
+			return nil, err
+		}
+	}
+	out := []string{"HOME=" + home}
+	if cache := trivyCacheDir(env, runDir); cache != "" {
+		out = append(out, "TRIVY_CACHE_DIR="+cache)
+	}
+	return out, nil
+}
+
+func isDir(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.IsDir()
+}
+
 // workspace is the private directory of one run.
 type workspace struct {
 	// dir holds everything below; out is the report.
@@ -319,12 +361,17 @@ type history struct {
 //
 //   - a .gitattributes entry (-diff, binary) makes git log print "Binary files
 //     differ" instead of the lines: --text prints them whatever it says;
+//   - the repository's own .git/config can name programs git log starts (a
+//     signature check, a text conversion, an external diff) and a remote it
+//     fetches missing objects from, with a command: all of it is off. A
+//     missing object then fails the scan;
 //   - git log prints nothing for a merge commit, so what only the merge itself
 //     adds is not seen: it is compared with the merge git makes on its own.
 //     git writes that merge to an object directory of this run. A git older
 //     than 2.35 cannot do this, and shows no merge commit.
 func newHistory(ctx context.Context, env []string, gitDir, private string) (*history, error) {
-	h := &history{dir: gitDir, logOpts: []string{"--text"}}
+	h := &history{dir: gitDir, logOpts: []string{"--no-show-signature", "--no-textconv", "--no-ext-diff", "--text"},
+		env: []string{"GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL="}}
 	run := func(args ...string) string {
 		git, err := lookPath("git", env)
 		if err != nil {
@@ -359,7 +406,8 @@ func (h *history) args(revisions string) []string {
 const allCommits = "--full-history --all"
 
 // trustedForGit makes git accept repositories another user owns, as the
-// checkout of a container job is.
+// checkout of a container job is. No repository names a program for git to
+// run when it lists files (core.fsmonitor).
 func trustedForGit(dirs ...string) []string {
 	var trusted []string
 	for _, d := range dirs {
@@ -370,7 +418,8 @@ func trustedForGit(dirs ...string) []string {
 	if len(trusted) == 0 {
 		return nil
 	}
-	env := []string{fmt.Sprintf("GIT_CONFIG_COUNT=%d", len(trusted))}
+	n := len(trusted)
+	env := []string{fmt.Sprintf("GIT_CONFIG_COUNT=%d", n+1), fmt.Sprintf("GIT_CONFIG_KEY_%d=core.fsmonitor", n), fmt.Sprintf("GIT_CONFIG_VALUE_%d=false", n)}
 	for i, d := range trusted {
 		env = append(env, fmt.Sprintf("GIT_CONFIG_KEY_%d=safe.directory", i), fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", i, d))
 	}

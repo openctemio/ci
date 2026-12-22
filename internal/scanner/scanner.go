@@ -180,6 +180,13 @@ func Run(ctx context.Context, c capability.Capability, opts Options) (*Result, e
 			return nil, err
 		}
 		extraEnv = append(extraEnv, login...)
+		if image == "" {
+			home, err := fileScanHome(environ, env, runDir, dir)
+			if err != nil {
+				return nil, err
+			}
+			extraEnv = append(extraEnv, home...)
+		}
 		if err := checkTrivyCache(env, runDir, opts.Target, opts.Root); err != nil {
 			return nil, err
 		}

@@ -359,13 +359,13 @@ func hasFlagValue(argv []string, flag, value string) bool {
 // directory is.
 func TestToolEnvTrustsTargetAndRoot(t *testing.T) {
 	env := strings.Join(toolEnv("semgrep", "/tmp/o", "/src/svc", "/src"), "\n")
-	for _, want := range []string{"GIT_CONFIG_COUNT=2", "GIT_CONFIG_VALUE_0=/src/svc", "GIT_CONFIG_VALUE_1=/src"} {
+	for _, want := range []string{"GIT_CONFIG_COUNT=3", "GIT_CONFIG_VALUE_0=/src/svc", "GIT_CONFIG_VALUE_1=/src", "GIT_CONFIG_KEY_2=core.fsmonitor", "GIT_CONFIG_VALUE_2=false"} {
 		if !strings.Contains(env, want) {
 			t.Errorf("missing %s in\n%s", want, env)
 		}
 	}
 	env = strings.Join(toolEnv("semgrep", "/tmp/o", "/src", "/src"), "\n")
-	if !strings.Contains(env, "GIT_CONFIG_COUNT=1") || strings.Contains(env, "GIT_CONFIG_KEY_1") {
+	if !strings.Contains(env, "GIT_CONFIG_COUNT=2") || strings.Contains(env, "GIT_CONFIG_KEY_2") {
 		t.Errorf("the root listed twice:\n%s", env)
 	}
 }

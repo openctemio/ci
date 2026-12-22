@@ -48,6 +48,16 @@ betterleaks rules sets `BETTERLEAKS_CONFIG` (a path) or
 One thing in the files still counts: trivy honours an inline `trivy:ignore`
 comment in a configuration file (iac scans), and no option turns that off.
 
+A scan of files runs trivy without the job's home directory, so no Maven, git
+or Terraform login in it is used for a host that a file in the repository
+names. If your projects have parents in a private Maven repository, name a
+`settings.xml` in `OPENCTEM_MAVEN_SETTINGS`. trivy sends its login to every
+repository that a `pom.xml` gives the same id, whatever its address is: a pull
+request can read that login, so use a read-only one and only where you trust
+everyone who can open a pull request.
+The GitHub action passes neither the runner's home directory nor this variable
+to the scanner.
+
 ## Inline ignore comments are claims
 
 SAST runs with `--disable-nosem` and `--x-ignore-semgrepignore-files`. A
