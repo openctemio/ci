@@ -75,6 +75,9 @@ type Result struct {
 	Format importer.Format
 	// Duration of the tool run.
 	Duration time.Duration
+	// UnusedConfig lists the scanner configuration and ignore files found in
+	// the scanned tree. They were not used.
+	UnusedConfig []string
 	// Partial: the tool failed (Run also returns its error), but it had
 	// written a report. The results in it are what the tool found before it
 	// failed, never a complete scan.
@@ -112,7 +115,7 @@ func Resolve(c capability.Capability, environ func() []string) capability.Capabi
 	if environ == nil {
 		environ = os.Environ
 	}
-	env := FilterEnv(environ())
+	env := allowedEnv(environ(), "", false, "")
 	for _, t := range SASTEngines {
 		if _, err := lookPath(t, env); err == nil {
 			c.Tool = t
@@ -143,22 +146,46 @@ func Run(ctx context.Context, c capability.Capability, opts Options) (*Result, e
 	if err := os.Chmod(dir, 0o700); err != nil { // #nosec G302 -- a directory: 0700 is owner-only
 		return nil, err
 	}
-	out := filepath.Join(dir, "report.json")
 
 	c = Resolve(c, opts.Environ)
-	argv, format, err := Command(c, opts, out)
+	if c.Target == capability.TargetRepository {
+		if opts.Target == "" {
+			opts.Target = "."
+		}
+		if opts.Target, err = filepath.Abs(opts.Target); err != nil {
+			return nil, err
+		}
+	}
+	runDir := opts.Target
+	if runDir == "" {
+		runDir, _ = os.Getwd()
+	}
+	ws, err := newWorkspace(dir, opts.Target)
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, opts.Timeout)
 	defer cancel()
 
-	env := FilterEnv(opts.Environ())
+	environ := opts.Environ()
+	image := ""
+	if c.Target == capability.TargetImage {
+		image = strings.TrimSpace(opts.Image)
+	}
+	env := allowedEnv(environ, c.Tool, image != "", runDir)
 	var extraEnv []string
 	if c.Tool == "trivy" {
-		runDir := opts.Target
-		if runDir == "" {
-			runDir, _ = os.Getwd()
+		login, err := registryLogin(environ, image, dir)
+		if err != nil {
+			return nil, err
+		}
+		extraEnv = append(extraEnv, login...)
+		if image == "" {
+			home, err := fileScanHome(environ, env, runDir, dir)
+			if err != nil {
+				return nil, err
+			}
+			extraEnv = append(extraEnv, home...)
 		}
 		if err := checkTrivyCache(env, runDir, opts.Target, opts.Root); err != nil {
 			return nil, err
@@ -177,19 +204,43 @@ func Run(ctx context.Context, c capability.Capability, opts Options) (*Result, e
 				"volume outside the checkout to keep it between jobs\n", cache, os.Getuid())
 		}
 	}
+	if c.Tool == "betterleaks" && (opts.AllHistory || CommitID(opts.BaselineCommit)) {
+		if ws.history, err = newHistory(ctx, env, gitDir(opts.Target, opts.Root), dir); err != nil {
+			return nil, err
+		}
+		extraEnv = append(extraEnv, ws.history.env...)
+	}
+	argv, format, err := Command(c, opts, ws)
+	out := ws.out
+	if err != nil {
+		return nil, err
+	}
+	if names := notPassed(environ, c.Tool); len(names) > 0 {
+		_, _ = fmt.Fprintf(opts.Stderr, "[%s] these variables are not passed to the scanner: %s\n", c.Tool, strings.Join(names, ", "))
+	}
 	bin, err := lookPath(argv[0], env)
 	if err != nil {
 		return nil, err
 	}
+	unused := unusedConfig(c.Tool, env, opts.Target, opts.Root)
 	version := Version(ctx, c.Tool, opts.Environ)
 	start := time.Now()
 	cmd := exec.CommandContext(ctx, bin, argv[1:]...) // #nosec G204 -- fixed argv from Command, no shell
 	cmd.Env = env
 	cmd.Env = append(cmd.Env, toolEnv(c.Tool, dir, opts.Target, opts.Root)...)
 	cmd.Env = append(cmd.Env, defaultConfigEnv(c.Tool, env)...)
+	checkEnv := slices.Clone(cmd.Env)
 	cmd.Env = append(cmd.Env, extraEnv...)
-	if opts.Target != "" {
+	cmd.Dir = ws.cwd
+	if c.Name == "sast" {
+		// The engines report paths relative to the directory they run in,
+		// and read the file list and the baseline from its git repository.
 		cmd.Dir = opts.Target
+	}
+	if c.Tool == "betterleaks" {
+		if err := ws.selfCheck(ctx, bin, checkEnv, argv[1] == "git"); err != nil {
+			return nil, err
+		}
 	}
 	stderr := &tailWriter{n: maxStderr}
 	cmd.Stdout = io.Discard
@@ -203,7 +254,7 @@ func Run(ctx context.Context, c capability.Capability, opts Options) (*Result, e
 		if err != nil || len(bytes.TrimSpace(data)) == 0 {
 			return nil
 		}
-		return &Result{Tool: c.Tool, Version: version, Output: data, Format: format, Duration: dur, Partial: true}
+		return &Result{Tool: c.Tool, Version: version, Output: ws.relative(c.Tool, opts.Target, data), Format: format, Duration: dur, Partial: true, UnusedConfig: unused}
 	}
 	if ctx.Err() == context.DeadlineExceeded {
 		return partial(), fmt.Errorf("%w: %s did not finish within %s (raise --timeout, or scan a part with --target)",
@@ -216,7 +267,7 @@ func Run(ctx context.Context, c capability.Capability, opts Options) (*Result, e
 	if err != nil {
 		return nil, fmt.Errorf("%s wrote no report: %w: %s%s", c.Tool, err, lastLines(stderr.String(), 8), Hint(c.Tool, stderr.String()))
 	}
-	return &Result{Tool: c.Tool, Version: version, Output: data, Format: format, Duration: dur}, nil
+	return &Result{Tool: c.Tool, Version: version, Output: ws.relative(c.Tool, opts.Target, data), Format: format, Duration: dur, UnusedConfig: unused}, nil
 }
 
 // DefaultSASTExcludes are the paths a SAST scan skips: dependencies, build
@@ -225,11 +276,20 @@ var DefaultSASTExcludes = []string{"node_modules", "build", "dist", "vendor", ".
 	"*.min.js", ".npm", ".yarn", "test", "tests", "*_test.go"}
 
 // Command returns the argument list of a capability's tool, writing its
-// report to out, and the importer format of that report.
-func Command(c capability.Capability, opts Options, out string) ([]string, importer.Format, error) {
-	// The tool runs in the target directory (Run sets it) and scans ".",
-	// so the paths it reports are relative to the target.
-	const target = "."
+// report to the run's workspace, and the importer format of that report.
+func Command(c capability.Capability, opts Options, ws *workspace) ([]string, importer.Format, error) {
+	out := ws.out
+	// Files of the scanned tree never configure trivy: it gets our own empty
+	// configuration, ignore file and secret rules (isolation.go).
+	trivy := func(mode string, args ...string) []string {
+		argv := append([]string{"trivy", mode}, args...)
+		argv = append(argv, "--format", "json", "--output", out, "--exit-code", "0", "--quiet",
+			"--config", ws.config, "--ignorefile", filepath.Join(ws.ignore, "none"))
+		if mode != "config" {
+			argv = append(argv, "--secret-config", ws.config)
+		}
+		return argv
+	}
 	switch c.Name {
 	case "sast":
 		cfg, err := sastRules(opts.SASTRules)
@@ -268,45 +328,47 @@ func Command(c capability.Capability, opts Options, out string) ([]string, impor
 		if CommitID(opts.BaselineCommit) {
 			argv = append(argv, "--baseline-commit", opts.BaselineCommit)
 		}
-		return append(argv, target), format, nil
+		// These engines run in the target directory (Run sets it).
+		return append(argv, "."), format, nil
 	case "secrets":
 		// --exit-code 0: findings are not an error; the gate decides.
 		// Never --verbose: it prints every raw secret to the log.
-		// --gitleaks-ignore-path points at the private output directory, so
-		// an ignore file committed in the scanned tree is not read
-		// (repoFilesIgnored).
-		mode := []string{"betterleaks", "dir", target}
+		// betterleaks reads .gitleaksignore and .betterleaksignore at the
+		// root of what it scans, whatever --gitleaks-ignore-path says, and no
+		// flag turns that off. An entry hides a result when it names the
+		// result's path, so the files are scanned through a link whose name
+		// nobody can know in advance; the commits are read from the
+		// repository's .git directory, where the checkout's file is not looked
+		// for. A copy of the tree without those files would not depend on how
+		// names are matched, but costs the size of the checkout on every run;
+		// selfCheck proves the matching on each run instead.
+		mode := []string{"betterleaks", "dir", ws.source + "/"}
 		switch {
 		case CommitID(opts.BaselineCommit):
 			// A pull or merge request: only the commits the change adds,
 			// every one of them (a secret added then removed in the same
 			// change is still leaked in its history).
-			mode = []string{"betterleaks", "git", target, "--log-opts=" + opts.BaselineCommit + "..HEAD"}
+			mode = ws.history.args(opts.BaselineCommit + "..HEAD")
 		case opts.AllHistory:
 			// A scheduled scan of the whole history: a secret removed from
 			// the files is still leaked in every clone of the repository.
-			mode = []string{"betterleaks", "git", target}
+			mode = ws.history.args(allCommits)
 		}
-		return append(mode, "--report-format", "json", "--report-path", out,
-			"--exit-code", "0", "--no-banner", "--ignore-gitleaks-allow",
-			"--gitleaks-ignore-path", filepath.Dir(out)), importer.FormatBetterleaks, nil
+		return append(mode, betterleaksArgs(out, ws.ignore)...), importer.FormatBetterleaks, nil
 	case "sca":
 		// --list-all-pkgs: the package graph tells each finding whether its
 		// dependency is direct, the path that brings it in and its lockfile
 		// line; the report then keeps only the packages the findings need
 		// (keepFindingDependencies).
-		return []string{"trivy", "fs", "--scanners", "vuln", "--list-all-pkgs", "--format", "json", "--output", out,
-			"--exit-code", "0", "--quiet", "--config", "", "--ignorefile", "", target}, importer.FormatTrivy, nil
+		return append(trivy("fs", "--scanners", "vuln", "--list-all-pkgs"), opts.Target), importer.FormatTrivy, nil
 	case "iac":
-		return []string{"trivy", "config", "--format", "json", "--output", out,
-			"--exit-code", "0", "--quiet", "--config", "", "--ignorefile", "", target}, importer.FormatTrivy, nil
+		return append(trivy("config"), opts.Target), importer.FormatTrivy, nil
 	case "container":
 		img := strings.TrimSpace(opts.Image)
 		if err := CheckImageRef(img); err != nil {
 			return nil, "", err
 		}
-		return []string{"trivy", "image", "--scanners", "vuln", "--format", "json", "--output", out,
-			"--exit-code", "0", "--quiet", img}, importer.FormatTrivy, nil
+		return append(trivy("image", "--scanners", "vuln"), img), importer.FormatTrivy, nil
 	}
 	return nil, "", fmt.Errorf("no tool for capability %q", c.Name)
 }
@@ -370,7 +432,7 @@ func Version(ctx context.Context, tool string, environ func() []string) string {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	env := FilterEnv(environ())
+	env := allowedEnv(environ(), "", false, "")
 	bin, err := lookPath(tool, env)
 	if err != nil {
 		return ""
@@ -393,15 +455,6 @@ func parseVersion(s string) string {
 	return ""
 }
 
-// Repository files the scanners would read from the scanned tree by
-// default (trivy.yaml, .trivyignore, .trivyignore.yaml, .gitleaks.toml,
-// .betterleaks.toml, .gitleaksignore, .betterleaksignore) are not read: the
-// tree is the change under review, so a pull request could otherwise raise
-// a severity threshold, skip a manifest or allowlist its own secret and
-// pass the gate. Configuration comes from the pipeline (flags and
-// environment the workflow sets), and exceptions go to the platform
-// (.openctem.yml exception requests, approved there).
-//
 // defaultConfigEnv selects betterleaks' built-in rules unless the pipeline
 // configured betterleaks through its environment: without one of those
 // variables betterleaks reads .betterleaks.toml or .gitleaks.toml from the
@@ -431,18 +484,11 @@ const builtinBetterleaksConfig = "[extend]\nuseDefault = true\n"
 // directory.
 func toolEnv(tool, dir, target, root string) []string {
 	env := []string{"TMPDIR=" + dir}
-	trusted := []string{}
-	for _, d := range []string{target, root} {
-		if d != "" && !slices.Contains(trusted, d) {
-			trusted = append(trusted, d)
-		}
+	trusted := []string{target, root}
+	if tool == "betterleaks" {
+		trusted = append(trusted, gitDir(target, root)) // git runs inside it
 	}
-	if len(trusted) > 0 {
-		env = append(env, fmt.Sprintf("GIT_CONFIG_COUNT=%d", len(trusted)))
-		for i, d := range trusted {
-			env = append(env, fmt.Sprintf("GIT_CONFIG_KEY_%d=safe.directory", i), fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", i, d))
-		}
-	}
+	env = append(env, trustedForGit(trusted...)...)
 	switch tool {
 	case "semgrep":
 		env = append(env, "SEMGREP_SEND_METRICS=off", "SEMGREP_ENABLE_VERSION_CHECK=0")
@@ -454,50 +500,6 @@ func toolEnv(tool, dir, target, root string) []string {
 		env = append(env, "TRIVY_NO_PROGRESS=true")
 	}
 	return env
-}
-
-// passEnv are the variables a tool may see: what it needs to run, reach
-// the network through a proxy, trust a private CA, find its cache and
-// pull an image. The CI job's credentials (OIDC request token, ID tokens,
-// job tokens, platform and API keys) are not passed.
-var passEnv = map[string]bool{
-	"PATH": true, "HOME": true, "USER": true, "LANG": true, "LC_ALL": true, "TZ": true,
-	"HTTP_PROXY": true, "HTTPS_PROXY": true, "NO_PROXY": true,
-	"http_proxy": true, "https_proxy": true, "no_proxy": true,
-	"SSL_CERT_FILE": true, "SSL_CERT_DIR": true, "REQUESTS_CA_BUNDLE": true,
-	"XDG_CACHE_HOME": true, "XDG_CONFIG_HOME": true,
-	"DOCKER_HOST": true, "DOCKER_CONFIG": true, "DOCKER_CERT_PATH": true, "DOCKER_TLS_VERIFY": true,
-}
-
-// passPrefix are tool configuration prefixes passed through, minus the
-// ones that carry a credential (deniedEnv).
-var passPrefix = []string{"TRIVY_", "SEMGREP_", "BETTERLEAKS_"}
-
-// deniedEnv are credential variables under a passed prefix.
-var deniedEnv = map[string]bool{
-	"SEMGREP_APP_TOKEN": true,
-}
-
-// FilterEnv keeps only the variables a tool may see.
-func FilterEnv(environ []string) []string {
-	var out []string
-	for _, kv := range environ {
-		k, _, ok := strings.Cut(kv, "=")
-		if !ok || deniedEnv[k] {
-			continue
-		}
-		if passEnv[k] {
-			out = append(out, kv)
-			continue
-		}
-		for _, p := range passPrefix {
-			if strings.HasPrefix(k, p) {
-				out = append(out, kv)
-				break
-			}
-		}
-	}
-	return out
 }
 
 // lookPath finds a tool on the PATH of the environment the tool runs with

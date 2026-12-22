@@ -196,6 +196,9 @@ func (s *scanJob) run(ctx context.Context) int {
 		return s.fail(ctx, err)
 	}
 	s.status.Version = res.Version
+	if s.status.UnusedConfig = res.UnusedConfig; len(res.UnusedConfig) > 0 {
+		s.warnf("[%s] %s", s.c.Name, unusedConfigNote(res.UnusedConfig))
+	}
 	if toolErr != nil {
 		s.warnf("%s failed; the results it wrote before failing are kept, marked partial, and the scan counts as failed", s.c.Tool)
 	} else {
@@ -220,6 +223,7 @@ func (s *scanJob) run(ctx context.Context) int {
 		return s.fail(ctx, err)
 	}
 	markIncremental(report, baseline)
+	markUnusedConfig(report, res.UnusedConfig)
 	if toolErr != nil {
 		markPartial(report, errorClass(toolErr))
 	}
@@ -629,7 +633,7 @@ func (s *scanJob) printSummary(r *ctis.Report) {
 	}
 	s.logf("[%s] %d finding(s)%s", s.c.Name, len(r.Findings), parenthesize(strings.Join(parts, ", ")))
 	if p := s.e.getenv("GITHUB_STEP_SUMMARY"); p != "" {
-		appendStepSummary(p, s.c, t)
+		appendStepSummary(p, s.c, t, s.status.UnusedConfig)
 	}
 }
 
@@ -755,7 +759,7 @@ func (s *scanJob) localGate(why string) int {
 	return gate.Print(s.stdout, r)
 }
 
-func appendStepSummary(path string, c capability.Capability, t gate.Tally) {
+func appendStepSummary(path string, c capability.Capability, t gate.Tally, unused []string) {
 	f, err := os.OpenFile(filepath.Clean(path), os.O_APPEND|os.O_WRONLY, 0) // #nosec G304 -- the runner's summary file
 	if err != nil {
 		return
@@ -769,7 +773,29 @@ func appendStepSummary(path string, c capability.Capability, t gate.Tally) {
 		}
 	}
 	fmt.Fprintf(&b, "| **total** | **%d** |\n\n", t.Total())
+	if len(unused) > 0 {
+		fmt.Fprintf(&b, "%s\n\n", unusedConfigNote(unused))
+	}
 	_, _ = f.WriteString(b.String())
+}
+
+// unusedConfigNote says which files of the repository had no effect.
+func unusedConfigNote(files []string) string {
+	return "the repository contains its own scanner configuration or ignore file (" + strings.Join(files, ", ") +
+		"); it was not used. Request exceptions in .openctem.yml or in OpenCTEM"
+}
+
+// unusedConfigKey is where a report names those files.
+const unusedConfigKey = "unused_config"
+
+func markUnusedConfig(r *ctis.Report, files []string) {
+	if len(files) == 0 {
+		return
+	}
+	if r.Metadata.Properties == nil {
+		r.Metadata.Properties = ctis.Properties{}
+	}
+	r.Metadata.Properties[unusedConfigKey] = files
 }
 
 func parenthesize(s string) string {

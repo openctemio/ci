@@ -26,7 +26,8 @@ func capOf(t *testing.T, name string) capability.Capability {
 
 func TestCommand(t *testing.T) {
 	for _, c := range capability.All() {
-		argv, format, err := Command(c, Options{Image: "alpine:3.20"}, "/tmp/x/report.json")
+		ws := testSpace(t)
+		argv, format, err := Command(c, Options{Image: "alpine:3.20"}, ws)
 		if err != nil {
 			t.Fatalf("%s: %v", c.Name, err)
 		}
@@ -37,28 +38,28 @@ func TestCommand(t *testing.T) {
 		if strings.Contains(joined, "--verbose") {
 			t.Errorf("%s: --verbose prints raw secrets: %s", c.Name, joined)
 		}
-		if !strings.Contains(joined, "/tmp/x/report.json") {
+		if !strings.Contains(joined, ws.out) {
 			t.Errorf("%s: the report does not go to the private file: %s", c.Name, joined)
 		}
 	}
 	// opengrep (the default engine) refuses --metrics; semgrep gets it.
-	argv, format, _ := Command(capOf(t, "sast"), Options{}, "o")
+	argv, format, _ := Command(capOf(t, "sast"), Options{}, testSpace(t))
 	if j := strings.Join(argv, " "); argv[0] != "opengrep" || strings.Contains(j, "--metrics") || !strings.Contains(j, DefaultSASTRules) ||
 		!strings.Contains(j, "--no-rewrite-rule-ids") || !strings.Contains(j, "--dataflow-traces") || format != importer.FormatOpengrep {
 		t.Errorf("opengrep: %v %s", argv, format)
 	}
 	sg := capOf(t, "sast")
 	sg.Tool = "semgrep"
-	argv, format, _ = Command(sg, Options{SASTRules: "rules/"}, "o")
+	argv, format, _ = Command(sg, Options{SASTRules: "rules/"}, testSpace(t))
 	if j := strings.Join(argv, " "); argv[0] != "semgrep" || !strings.Contains(j, "--metrics=off") || !strings.Contains(j, "--config rules/") ||
 		!strings.Contains(j, "--dataflow-traces") || format != importer.FormatSemgrep {
 		t.Errorf("semgrep: %v %s", argv, format)
 	}
-	if _, _, err := Command(capOf(t, "sast"), Options{SASTRules: "--dangerous"}, "o"); err == nil {
+	if _, _, err := Command(capOf(t, "sast"), Options{SASTRules: "--dangerous"}, testSpace(t)); err == nil {
 		t.Error("sast rules that are an option were accepted")
 	}
 	sg.Tool = "other"
-	if _, _, err := Command(sg, Options{}, "o"); err == nil {
+	if _, _, err := Command(sg, Options{}, testSpace(t)); err == nil {
 		t.Error("an unknown sast engine was accepted")
 	}
 }
@@ -78,29 +79,120 @@ func TestCheckImageRef(t *testing.T) {
 			t.Errorf("%q accepted", b)
 		}
 	}
-	if _, _, err := Command(capOf(t, "container"), Options{Image: "-x"}, "o"); err == nil {
+	if _, _, err := Command(capOf(t, "container"), Options{Image: "-x"}, testSpace(t)); err == nil {
 		t.Error("container with an option as image was accepted")
 	}
 }
 
 // The CI job's credentials never reach a tool.
-func TestFilterEnv(t *testing.T) {
+func TestAllowedEnv(t *testing.T) {
 	in := []string{
 		"PATH=/bin", "HOME=/h", "HTTPS_PROXY=http://p", "TRIVY_CACHE_DIR=/c", "SEMGREP_RULES=x",
 		"ACTIONS_ID_TOKEN_REQUEST_TOKEN=secret", "ACTIONS_ID_TOKEN_REQUEST_URL=https://x", "ACTIONS_RUNTIME_TOKEN=s",
 		"OPENCTEM_ID_TOKEN=jwt", "OPENCTEM_TENANT_ID=t", "CI_JOB_TOKEN=glcbt", "CI_JOB_JWT_V2=jwt", "GITHUB_TOKEN=ghs",
 		"SEMGREP_APP_TOKEN=s", "AWS_SECRET_ACCESS_KEY=s", "MALFORMED",
 	}
-	out := strings.Join(FilterEnv(in), "\n")
-	for _, keep := range []string{"PATH=", "HOME=", "HTTPS_PROXY=", "TRIVY_CACHE_DIR=", "SEMGREP_RULES="} {
-		if !strings.Contains(out, keep) {
-			t.Errorf("%s dropped", keep)
+	in = append(in, "DOCKER_HOST=unix:///x", "DOCKER_CONFIG=/d", "TRIVY_USERNAME=u", "TRIVY_PASSWORD=p", "TRIVY_TOKEN=t",
+		"TRIVY_REGISTRY_TOKEN=t", "TRIVY_SERVER=http://x", "TRIVY_OUTPUT=/x", "TRIVY_CONFIG=x", "TRIVY_IGNOREFILE=x",
+		"TRIVY_MODULE_DIR=/m", "BETTERLEAKS_CONFIG=own.toml", "BETTERLEAKS_VALIDATE=true")
+	for tool, want := range map[string]string{
+		"trivy":       "PATH=/bin HOME=/h HTTPS_PROXY=http://p TRIVY_CACHE_DIR=/c",
+		"betterleaks": "PATH=/bin HOME=/h HTTPS_PROXY=http://p BETTERLEAKS_CONFIG=/src/own.toml",
+		"opengrep":    "PATH=/bin HOME=/h HTTPS_PROXY=http://p SEMGREP_RULES=x",
+		"semgrep":     "PATH=/bin HOME=/h HTTPS_PROXY=http://p SEMGREP_RULES=x",
+		"new-scanner": "PATH=/bin HOME=/h HTTPS_PROXY=http://p",
+	} {
+		if got := strings.Join(allowedEnv(in, tool, false, "/src"), " "); got != want {
+			t.Errorf("%s sees %q, want %q", tool, got, want)
 		}
 	}
-	for _, drop := range []string{"ACTIONS_", "OPENCTEM_", "CI_JOB", "GITHUB_TOKEN", "SEMGREP_APP_TOKEN", "AWS_", "MALFORMED"} {
-		if strings.Contains(out, drop) {
-			t.Errorf("%s passed to the tool", drop)
+	if got := strings.Join(allowedEnv(in, "trivy", true, "/src"), " "); !strings.HasSuffix(got, "DOCKER_HOST=unix:///x") || strings.Contains(got, "DOCKER_CONFIG") {
+		t.Errorf("an image scan sees %q", got)
+	}
+}
+
+// A setting that does not reach the tool is named.
+func TestNotPassed(t *testing.T) {
+	got := strings.Join(notPassed([]string{"TRIVY_SERVER=x", "TRIVY_CACHE_DIR=/c", "TRIVY_USERNAME=u", "TRIVY_OUTPUT=y", "PATH=/bin", "SEMGREP_RULES=z"}, "trivy"), " ")
+	if got != "TRIVY_OUTPUT TRIVY_SERVER" {
+		t.Errorf("named %q", got)
+	}
+}
+
+// The registry login reaches the image's registry and the ones the pipeline
+// named, and no other.
+func TestRegistryLogin(t *testing.T) {
+	home := t.TempDir()
+	write(t, filepath.Join(home, ".docker", "config.json"), `{"auths":{"registry.example.com":{"auth":"b3duOmxvZ2lu"},"other.example.com":{"auth":"eDp5"}},"credHelpers":{"ecr.example.com":"ecr-login"}}`)
+	for _, c := range []struct {
+		name, image, want string
+		env               []string
+	}{
+		{"files, no registry of the pipeline", "", `{}`, []string{"TRIVY_USERNAME=u", "TRIVY_PASSWORD=p"}},
+		{"files, the pipeline's mirror", "", `{"auths":{"mirror.example.com:5000":{"auth":"dTpw"}}}`,
+			[]string{"TRIVY_USERNAME=u", "TRIVY_PASSWORD=p", "TRIVY_DB_REPOSITORY=mirror.example.com:5000/db:2"}},
+		{"image", "registry.example.com/a/b:1", `{"auths":{"registry.example.com":{"auth":"dTpw"}}}`, []string{"TRIVY_USERNAME=u", "TRIVY_PASSWORD=p"}},
+		{"image, the job's docker login", "registry.example.com/a/b:1", `{"auths":{"registry.example.com":{"auth":"b3duOmxvZ2lu"}}}`, nil},
+		{"image, a credential helper", "ecr.example.com/b:1", `{"credHelpers":{"ecr.example.com":"ecr-login"}}`, nil},
+		{"image, a registry token", "ghcr.io/a/b", `{"auths":{"ghcr.io":{"registrytoken":"tok"}}}`, []string{"TRIVY_REGISTRY_TOKEN=tok"}},
+		{"Docker Hub", "alpine:3", `{"auths":{"https://index.docker.io/v1/":{"auth":"dTpw"}}}`, []string{"TRIVY_USERNAME=u", "TRIVY_PASSWORD=p"}},
+	} {
+		env, err := registryLogin(append([]string{"HOME=" + home}, c.env...), c.image, t.TempDir())
+		if err != nil || len(env) != 1 {
+			t.Fatalf("%s: %v %v", c.name, env, err)
 		}
+		got, err := os.ReadFile(filepath.Join(strings.TrimPrefix(env[0], "DOCKER_CONFIG="), "config.json"))
+		if err != nil || string(got) != c.want {
+			t.Errorf("%s: %s (%v), want %s", c.name, got, err, c.want)
+		}
+	}
+}
+
+// Every capability, also one added later, starts its tool outside the tree
+// with nothing that points into it and no credential. The sast engines are
+// the one exception: they run in the tree, and are told to ignore its files.
+func TestEveryScannerIsIsolated(t *testing.T) {
+	for _, c := range capability.All() {
+		t.Run(c.Name, func(t *testing.T) {
+			bin, seen, tree := t.TempDir(), filepath.Join(t.TempDir(), "seen"), t.TempDir()
+			write(t, filepath.Join(bin, c.Tool), "#!/bin/sh\ncase \"$1\" in version|--version) echo 1.2.3; exit 0;; esac\n"+
+				"{ echo \"cwd=$(pwd)\"; ls -A | sed 's/^/entry=/'; echo \"argv=$*\"; env; } > "+seen+"\n"+
+				"out=\"\"; while [ $# -gt 0 ]; do case \"$1\" in --report-path|--output) out=\"$2\";; esac; shift; done\n"+
+				"echo '[{\"RuleID\":\"github-pat\",\"File\":\"sub/app.yaml\"}]' > \"$out\"\n")
+			if err := os.Chmod(filepath.Join(bin, c.Tool), 0o700); err != nil { // #nosec G302 -- a test tool
+				t.Fatal(err)
+			}
+			_, err := Run(context.Background(), c, Options{Target: tree, Root: tree, Image: "registry.example.com/a:1", Timeout: time.Minute,
+				Environ: func() []string {
+					return []string{"PATH=" + bin + ":/usr/bin:/bin", "HOME=/nonexistent", "TRIVY_CACHE_DIR=" + t.TempDir(), "TRIVY_USERNAME=canary-u", "TRIVY_PASSWORD=canary-p",
+						"TRIVY_TOKEN=canary-t", "AWS_SECRET_ACCESS_KEY=canary-a", "NEW_TOOL_TOKEN=canary-n", "DOCKER_CONFIG=" + t.TempDir()}
+				}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, _ := os.ReadFile(seen)
+			got := string(b)
+			if strings.Contains(got, "canary-") {
+				t.Errorf("a credential reached the tool:\n%s", got)
+			}
+			if c.Name == "sast" {
+				for _, f := range []string{"--disable-nosem", "--x-ignore-semgrepignore-files", "--config"} {
+					if !strings.Contains(got, f) {
+						t.Errorf("%s is missing: %s", f, got)
+					}
+				}
+				return
+			}
+			if strings.Contains(got, "cwd="+tree) || strings.Contains(got, "entry=") {
+				t.Errorf("the tool does not start in an empty directory of the run:\n%s", got)
+			}
+			if len(configFiles[c.Tool]) == 0 {
+				t.Errorf("%s has no entry in configFiles: which files of the tree does it read by default?", c.Tool)
+			}
+			if !strings.Contains(got, "--config ") && !strings.Contains(got, "BETTERLEAKS_CONFIG_TOML=") {
+				t.Errorf("%s runs without a configuration of ours:\n%s", c.Tool, got)
+			}
+		})
 	}
 }
 
@@ -116,6 +208,7 @@ while [ $# -gt 0 ]; do
   if [ "$1" = "version" ]; then echo "betterleaks version 1.9.0"; exit 0; fi
   shift
 done
+case "$out" in */check.json) echo '[{"RuleID":"github-pat","File":"sub/app.yaml"}]' > "$out"; exit 0;; esac
 env > "$out"
 `
 	if err := os.WriteFile(filepath.Join(bin, "betterleaks"), []byte(script), 0o700); err != nil {
@@ -202,12 +295,12 @@ func TestParseVersion(t *testing.T) {
 func TestCommandBaselineCommit(t *testing.T) {
 	sast := capOf(t, "sast")
 	base := strings.Repeat("b", 40)
-	argv, _, err := Command(sast, Options{BaselineCommit: base}, "out.json")
+	argv, _, err := Command(sast, Options{BaselineCommit: base}, testSpace(t))
 	if err != nil || !strings.Contains(strings.Join(argv, " "), "--baseline-commit "+base+" .") {
 		t.Fatalf("argv = %v %v", argv, err)
 	}
 	for _, bad := range []string{"--help", "HEAD", "abc", strings.Repeat("g", 40)} {
-		argv, _, _ = Command(sast, Options{BaselineCommit: bad}, "out.json")
+		argv, _, _ = Command(sast, Options{BaselineCommit: bad}, testSpace(t))
 		if strings.Contains(strings.Join(argv, " "), "--baseline-commit") {
 			t.Fatalf("baseline %q used: %v", bad, argv)
 		}
@@ -219,20 +312,22 @@ func TestCommandBaselineCommit(t *testing.T) {
 // threshold, add a .trivyignore, or allowlist its own secret in
 // .gitleaks.toml and pass the gate.
 func TestRepositoryFilesDoNotConfigureScanners(t *testing.T) {
-	for _, name := range []string{"sca", "iac"} {
-		argv, _, err := Command(capOf(t, name), Options{}, "/tmp/x/report.json")
+	for _, name := range []string{"sca", "iac", "container"} {
+		ws := testSpace(t)
+		argv, _, err := Command(capOf(t, name), Options{Image: "alpine:3"}, ws)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !hasFlagValue(argv, "--config", "") || !hasFlagValue(argv, "--ignorefile", "") {
+		if !hasFlagValue(argv, "--config", ws.config) || !hasFlagValue(argv, "--ignorefile", filepath.Join(ws.ignore, "none")) {
 			t.Errorf("%s: trivy would read trivy.yaml or .trivyignore from the tree: %v", name, argv)
 		}
 	}
-	argv, _, err := Command(capOf(t, "secrets"), Options{}, "/tmp/x/report.json")
+	ws := testSpace(t)
+	argv, _, err := Command(capOf(t, "secrets"), Options{}, ws)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !hasFlagValue(argv, "--gitleaks-ignore-path", "/tmp/x") {
+	if !hasFlagValue(argv, "--gitleaks-ignore-path", ws.ignore) || !slices.Contains(argv, ws.source+"/") {
 		t.Errorf("betterleaks would read an ignore file from the tree: %v", argv)
 	}
 
@@ -264,13 +359,13 @@ func hasFlagValue(argv []string, flag, value string) bool {
 // directory is.
 func TestToolEnvTrustsTargetAndRoot(t *testing.T) {
 	env := strings.Join(toolEnv("semgrep", "/tmp/o", "/src/svc", "/src"), "\n")
-	for _, want := range []string{"GIT_CONFIG_COUNT=2", "GIT_CONFIG_VALUE_0=/src/svc", "GIT_CONFIG_VALUE_1=/src"} {
+	for _, want := range []string{"GIT_CONFIG_COUNT=3", "GIT_CONFIG_VALUE_0=/src/svc", "GIT_CONFIG_VALUE_1=/src", "GIT_CONFIG_KEY_2=core.fsmonitor", "GIT_CONFIG_VALUE_2=false"} {
 		if !strings.Contains(env, want) {
 			t.Errorf("missing %s in\n%s", want, env)
 		}
 	}
 	env = strings.Join(toolEnv("semgrep", "/tmp/o", "/src", "/src"), "\n")
-	if !strings.Contains(env, "GIT_CONFIG_COUNT=1") || strings.Contains(env, "GIT_CONFIG_KEY_1") {
+	if !strings.Contains(env, "GIT_CONFIG_COUNT=2") || strings.Contains(env, "GIT_CONFIG_KEY_2") {
 		t.Errorf("the root listed twice:\n%s", env)
 	}
 }
@@ -281,18 +376,18 @@ func TestToolEnvTrustsTargetAndRoot(t *testing.T) {
 func TestSecretsDiffAware(t *testing.T) {
 	secrets := capOf(t, "secrets")
 	base := strings.Repeat("c", 40)
-	argv, _, err := Command(secrets, Options{BaselineCommit: base}, "/tmp/x/report.json")
+	argv, _, err := Command(secrets, Options{BaselineCommit: base}, testSpace(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if argv[1] != "git" || !slicesContains(argv, "--log-opts="+base+"..HEAD") {
+	if argv[1] != "git" || !slicesContains(argv, "--log-opts=--text "+base+"..HEAD") {
 		t.Fatalf("diff-aware argv = %v", argv)
 	}
-	if !hasFlagValue(argv, "--gitleaks-ignore-path", "/tmp/x") || !slicesContains(argv, "--ignore-gitleaks-allow") || slicesContains(argv, "--verbose") {
+	if !slices.Contains(argv, "--gitleaks-ignore-path") || !slicesContains(argv, "--ignore-gitleaks-allow") || slicesContains(argv, "--verbose") {
 		t.Fatalf("hardening lost in git mode: %v", argv)
 	}
 	for _, bad := range []string{"", "HEAD~1", "--all", strings.Repeat("g", 40), base + " --all"} {
-		argv, _, _ = Command(secrets, Options{BaselineCommit: bad}, "/tmp/x/report.json")
+		argv, _, _ = Command(secrets, Options{BaselineCommit: bad}, testSpace(t))
 		if argv[1] != "dir" || strings.Contains(strings.Join(argv, " "), "--log-opts") {
 			t.Fatalf("baseline %q: %v", bad, argv)
 		}
@@ -303,23 +398,23 @@ func TestSecretsDiffAware(t *testing.T) {
 // hardening; a pull request's merge base still wins.
 func TestSecretsAllHistory(t *testing.T) {
 	secrets := capOf(t, "secrets")
-	argv, _, err := Command(secrets, Options{AllHistory: true}, "/tmp/x/report.json")
+	argv, _, err := Command(secrets, Options{AllHistory: true}, testSpace(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if argv[1] != "git" || strings.Contains(strings.Join(argv, " "), "--log-opts") {
+	if argv[1] != "git" || !slicesContains(argv, "--log-opts=--text --full-history --all") {
 		t.Fatalf("all-history argv = %v", argv)
 	}
-	if !hasFlagValue(argv, "--gitleaks-ignore-path", "/tmp/x") || !slicesContains(argv, "--ignore-gitleaks-allow") || slicesContains(argv, "--verbose") {
+	if !slices.Contains(argv, "--gitleaks-ignore-path") || !slicesContains(argv, "--ignore-gitleaks-allow") || slicesContains(argv, "--verbose") {
 		t.Fatalf("hardening lost in all-history mode: %v", argv)
 	}
 	base := strings.Repeat("c", 40)
-	argv, _, _ = Command(secrets, Options{AllHistory: true, BaselineCommit: base}, "/tmp/x/report.json")
-	if !slicesContains(argv, "--log-opts="+base+"..HEAD") {
+	argv, _, _ = Command(secrets, Options{AllHistory: true, BaselineCommit: base}, testSpace(t))
+	if !slicesContains(argv, "--log-opts=--text "+base+"..HEAD") {
 		t.Fatalf("a pull request scanned the whole history: %v", argv)
 	}
 	// Other capabilities ignore it.
-	argv, _, _ = Command(capOf(t, "sca"), Options{AllHistory: true}, "/tmp/x/report.json")
+	argv, _, _ = Command(capOf(t, "sca"), Options{AllHistory: true}, testSpace(t))
 	if argv[0] != "trivy" || argv[1] != "fs" {
 		t.Fatalf("sca: %v", argv)
 	}
@@ -376,7 +471,7 @@ func TestSASTIgnoresRepositoryClaims(t *testing.T) {
 	for _, tool := range []string{"opengrep", "semgrep"} {
 		c := capOf(t, "sast")
 		c.Tool = tool
-		argv, _, err := Command(c, Options{Target: "."}, "/tmp/out.json")
+		argv, _, err := Command(c, Options{Target: "."}, testSpace(t))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -406,7 +501,7 @@ func TestSASTRulesPack(t *testing.T) {
 			t.Errorf("%q: %q %v, want %q", in, got, err, want)
 		}
 	}
-	argv, _, err := Command(capOf(t, "sast"), Options{}, "o")
+	argv, _, err := Command(capOf(t, "sast"), Options{}, testSpace(t))
 	if err != nil || !strings.Contains(strings.Join(argv, " "), "--config "+PackDir) {
 		t.Fatalf("argv %v %v", argv, err)
 	}
@@ -433,7 +528,7 @@ func TestRunReturnsPartialReportWithTheError(t *testing.T) {
 // scans do not.
 func TestSCAListsAllPackages(t *testing.T) {
 	for name, want := range map[string]bool{"sca": true, "iac": false, "container": false} {
-		argv, _, err := Command(capOf(t, name), Options{Image: "alpine:3"}, "/tmp/x/report.json")
+		argv, _, err := Command(capOf(t, name), Options{Image: "alpine:3"}, testSpace(t))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -441,4 +536,15 @@ func TestSCAListsAllPackages(t *testing.T) {
 			t.Errorf("%s: --list-all-pkgs = %v, want %v (%v)", name, got, want, argv)
 		}
 	}
+}
+
+// testSpace is a run's private directory without a scanned tree behind it.
+func testSpace(t *testing.T) *workspace {
+	t.Helper()
+	w, err := newWorkspace(t.TempDir(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.history = &history{dir: "/repo/.git", logOpts: []string{"--text"}}
+	return w
 }
