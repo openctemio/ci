@@ -30,16 +30,12 @@ const (
 	// maxRequests bounds the requests one report becomes, including the
 	// splits of a part the platform refused as too large (413).
 	maxRequests = 64
-	// maxKnownPages bounds the pages of decided results read for one part.
-	maxKnownPages = 1000
 	// An upload reply is read up to replyBase plus replyPerFinding for
 	// each finding of the part, at most maxReply: the reply lists decided
 	// results, so it may grow with the report, but never without bound.
 	replyBase       = 8 << 20
 	replyPerFinding = 1 << 10
 	maxReply        = 256 << 20
-	// maxCursor bounds the cursor of the next page of decided results.
-	maxCursor = 1024
 	// maxLabel bounds the decision and finding id kept per decided result.
 	maxLabel = 128
 )
@@ -186,21 +182,10 @@ func (u *uploader) send(ctx context.Context, p part) error {
 		}
 	}
 	add(reply.known)
+	// The platform sends the decided results in the upload reply itself and
+	// marks a list it cut short; there is no second request to ask for the
+	// rest, so a cut list is reported as incomplete.
 	incomplete := reply.incomplete
-	// Further pages of decided results, from a platform that pages them.
-	for page, next := 0, reply.next; next != "" && !incomplete; page++ {
-		if page >= maxKnownPages {
-			incomplete = true
-			break
-		}
-		pr := &uploadReply{n: len(p.report.Findings)}
-		if err := u.r.call(ctx, kindUpload, "known", map[string]string{"cursor": next}, pr); err != nil {
-			incomplete = true
-			break
-		}
-		add(pr.known)
-		incomplete, next = pr.incomplete, pr.next
-	}
 	u.out.KnownIncomplete = u.out.KnownIncomplete || incomplete
 	return nil
 }
@@ -307,15 +292,14 @@ type streamDecoder interface {
 	maxReplyBytes() int64
 }
 
-// uploadReply is an upload reply, or a page of decided results, read as a
-// stream: the counts, the decided results whose index is within the part
-// (each index once), and the cursor of the next page. It never fails: what
+// uploadReply is an upload reply, read as a
+// stream: the counts and the decided results whose index is within the part
+// (each index once). It never fails: what
 // cannot be read marks the decided results incomplete.
 type uploadReply struct {
 	n          int // findings in the part
 	res        UploadResult
 	known      []Known
-	next       string
 	incomplete bool
 	// uploadID, location, status and errorCode: an answer of a platform
 	// that applies the upload after storing it (202, and the poll).
@@ -332,7 +316,7 @@ func (u *uploadReply) decodeStream(r io.Reader) error {
 	*u = uploadReply{n: u.n} // a repeated request starts afresh
 	dec := json.NewDecoder(r)
 	truncated, err := u.walk(dec)
-	if err != nil || (truncated && u.next == "") {
+	if err != nil || truncated {
 		u.incomplete = true
 	}
 	return nil
@@ -362,13 +346,12 @@ func (u *uploadReply) walk(dec *json.Decoder) (truncated bool, err error) {
 			err = dec.Decode(&u.res.AssetsUpdated)
 		case "known":
 			err = u.readKnown(dec, seen)
-		case "known_next", "next":
+		case "known_next":
+			// A cursor for a second request this client does not make:
+			// the list is cut short.
 			var s string
-			if err = dec.Decode(&s); err == nil {
-				if len(s) > maxCursor {
-					return truncated, errors.New("cursor too long")
-				}
-				u.next = s
+			if err = dec.Decode(&s); err == nil && s != "" {
+				truncated = true
 			}
 		case "known_truncated":
 			err = dec.Decode(&truncated)

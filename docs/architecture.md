@@ -131,13 +131,11 @@ OpenCTEM is not shown again:
   or not JSON leaves only the list of decided results incomplete (the job
   says so and shows those results). It never turns a stored report into a
   failed upload.
-- **Paged decided results.** A platform that caps `known` may add
-  `known_next` (an opaque cursor of at most 1 KiB). The job then asks
-  `POST /api/v1/ci/runs/{id}/known` with `{"cursor": "<known_next>"}`, which
-  answers `{"known": [...], "next": "<cursor or empty>"}` (indexes relative to
-  the same request), for at most 1000 pages. `known_truncated: true` without
-  a cursor, an error, or a platform without that endpoint leaves the list
-  incomplete.
+- **Decided results come in the upload reply, never in pages.** The platform
+  lists them in the reply and sets `known_truncated: true` when it cut the
+  list short; the job has no second request for the rest. A list cut short
+  (the flag, or a `known_next` cursor from a platform that pages) leaves the
+  decided results incomplete: the job says so, and the upload stays stored.
 - **Parts.** A report over 24 MiB of JSON or 10 000 findings goes up in
   parts. Each part is a complete report with the metadata, tool and assets,
   and a share of the findings. The first part also carries the

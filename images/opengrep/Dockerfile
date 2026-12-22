@@ -10,7 +10,7 @@
 # installed. No Python and no package installer in the image. Base images
 # are pinned by digest (Dependabot docker).
 
-FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
+FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
@@ -23,9 +23,9 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     go build -trimpath -ldflags="-s -w -X main.Version=${VERSION}" -o /out/openctem-ci ./cmd/openctem-ci
 
-FROM ghcr.io/sigstore/cosign/cosign:v3.1.6@sha256:7d08ec40d6f6fd9ced81a498c367ee6d4dd90d73218f58a791f78661bdbef769 AS cosign
+FROM ghcr.io/sigstore/cosign/cosign:v3.1.7@sha256:14c59b6bf8c81a92558aef3628978860e0ca4997797cff8d1bb363d61266134d AS cosign
 
-FROM docker.io/library/alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS opengrep
+FROM docker.io/library/alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS opengrep
 ARG TARGETARCH
 ARG OPENGREP_VERSION=1.31.0
 ARG OPENGREP_SHA256_AMD64=02c9fba481611aa0664bc79ccf7ce59e9e334b76af8921c80b2f738d17fabf9b
@@ -57,7 +57,7 @@ RUN case "${TARGETARCH}" in \
 # The OpenCTEM rules pack (github.com/openctemio/sast-rules): a release
 # bundle whose cosign keyless signature must verify for the pack's release
 # workflow at exactly this tag. It is the image's default sast rules.
-FROM docker.io/library/alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS rules
+FROM docker.io/library/alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS rules
 ARG SAST_RULES_VERSION=0.1.0
 ARG SAST_RULES_SHA256=6bcd18f7d6f65fbbccc0d965a86010e10da7d8f9e217a39597fe52e3fef4df6d
 COPY --from=cosign /ko-app/cosign /usr/local/bin/cosign
@@ -78,7 +78,7 @@ RUN f="sast-rules-${SAST_RULES_VERSION}.tar.gz"; \
     grep -qx "${SAST_RULES_VERSION}" /opt/openctem/sast-rules/VERSION; \
     chmod -R a+rX,go-w /opt/openctem/sast-rules
 
-FROM docker.io/library/alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+FROM docker.io/library/alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 LABEL org.opencontainers.image.title="openctem-ci-opengrep" \
       org.opencontainers.image.description="OpenCTEM CI scanning: opengrep (sast) and openctem-ci" \
       org.opencontainers.image.source="https://github.com/openctemio/ci" \
