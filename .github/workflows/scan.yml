@@ -6,7 +6,7 @@ name: OpenCTEM scan
 #
 #   jobs:
 #     openctem:
-#       uses: openctemio/ci/.github/workflows/scan.yml@v0.7.0
+#       uses: openctemio/ci/.github/workflows/scan.yml@v0.7.1
 #       with:
 #         capabilities: sast,sca,secrets
 #         api-url: https://openctem.example.com
