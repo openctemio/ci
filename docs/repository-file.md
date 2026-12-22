@@ -45,6 +45,9 @@ reviewed in OpenCTEM. A pipeline that needs its own
 betterleaks rules sets `BETTERLEAKS_CONFIG` (a path) or
 `BETTERLEAKS_CONFIG_TOML` (the content) in the workflow.
 
+One thing in the files still counts: trivy honours an inline `trivy:ignore`
+comment in a configuration file (iac scans), and no option turns that off.
+
 ## Inline ignore comments are claims
 
 SAST runs with `--disable-nosem` and `--x-ignore-semgrepignore-files`. A
