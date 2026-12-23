@@ -33,5 +33,13 @@ while read -r name; do
     fail=1
   fi
 done < <(grep -hoE '^ARG [A-Z0-9_]*(_VERSION|_SHA256[A-Z0-9_]*)=' images/*/Dockerfile | sed -E 's/^ARG //; s/=$//' | sort -u)
+# Packages of the semgrep image that are newer than semgrep asks for
+# (images/semgrep/overrides.txt): a re-lock without them fails.
+while read -r pin; do
+  if ! grep -qxF "$pin \\" images/semgrep/requirements.txt; then
+    echo "FAIL images/semgrep/requirements.txt does not hold $pin (overrides.txt): run scripts/lock-semgrep.sh" >&2
+    fail=1
+  fi
+done < <(grep -E '^[A-Za-z0-9]' images/semgrep/overrides.txt)
 [ "$fail" -eq 0 ] && echo "All image pins are digests and consistent."
 exit "$fail"

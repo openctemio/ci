@@ -66,7 +66,9 @@ verify the signature and run exactly that digest.
   (`scripts/check-image-pins.sh` refuses a tag-only `FROM` and keeps one pin
   per image across the Dockerfiles). trivy and betterleaks come from their
   official images; semgrep and its dependencies are installed with
-  `pip --require-hashes` from `images/semgrep/requirements.txt`. opengrep is
+  `pip --require-hashes` from `images/semgrep/requirements.txt`
+  (`scripts/lock-semgrep.sh` writes it; `images/semgrep/overrides.txt` names
+  the packages that are newer than semgrep asks for). opengrep is
   the release's binary, pinned by version and SHA-256 per architecture, and
   its keyless signature is verified with cosign against the opengrep
   release workflow of that version at build time (no Python, no installer).

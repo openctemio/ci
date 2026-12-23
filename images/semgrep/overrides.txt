@@ -1,0 +1,5 @@
+# Packages of the semgrep image at a newer version than semgrep asks for. Remove
+# a line when semgrep asks for that version or a later one.
+# scripts/check-image-pins.sh fails when requirements.txt does not hold these
+# versions (a re-lock by Dependabot drops them: run scripts/lock-semgrep.sh).
+wcmatch==13.0
