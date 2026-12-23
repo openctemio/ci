@@ -167,7 +167,9 @@ func cmdUpload(ctx context.Context, args []string, stdout, stderr io.Writer, e e
 	failed := u.receipt.Total.FilesFailed
 	code := gate.ExitPass
 	if failed > 0 {
-		if f.onUploadError == "" && failed == u.outages {
+		if u.outages > 0 && pr.FailOnOutage() {
+			code = notJudgedByPolicy(stderr)
+		} else if f.onUploadError == "" && failed == u.outages {
 			_, _ = fmt.Fprintf(stderr, "Warning: %d file(s) were not stored: OpenCTEM could not be reached; an OpenCTEM outage does not fail the build (set OPENCTEM_ON_UPLOAD_ERROR=fail to fail it)\n", failed)
 		} else if f.onUploadError != "warn" {
 			_, _ = fmt.Fprintf(stderr, "Error: %d file(s) were not stored in full; the upload is not trusted\n", failed)
@@ -186,6 +188,10 @@ func cmdUpload(ctx context.Context, args []string, stdout, stderr io.Writer, e e
 	// fails rather than passing on what did not arrive.
 	v, err := pr.Evaluate(ctx, failed)
 	if err != nil {
+		if code == gate.ExitPass && pr.FailOnOutage() && platform.Unreachable(err) {
+			_, _ = fmt.Fprintf(stderr, "Warning: the OpenCTEM gate could not be reached: %s\n", platform.Sanitize(err.Error()))
+			return notJudgedByPolicy(stderr)
+		}
 		if outageOK(err) && code == gate.ExitPass {
 			_, _ = fmt.Fprintf(stderr, "Warning: the OpenCTEM gate could not be reached: %s\nWarning: THE VERDICT IS NOT KNOWN: an OpenCTEM outage does not fail the build (set OPENCTEM_ON_UPLOAD_ERROR=fail to fail it)\n",
 				platform.Sanitize(err.Error()))

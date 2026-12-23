@@ -255,8 +255,14 @@ func (s *scanJob) run(ctx context.Context) int {
 			s.status.Error = "upload failed"
 			s.status.Upload, s.status.UploadReason = uploadFailed, uploadClass(err)
 			s.status.OK = true
+			s.status.FailOnOutage = s.pr.FailOnOutage()
 			s.savePending(ctisJSON)
 			s.saveStatus()
+			// In a shared run the gate job uploads a kept report again, and
+			// fails if OpenCTEM is still down: this job does not need to.
+			if s.status.FailOnOutage && platform.Unreachable(err) && (!s.f.aggregate || s.status.Pending == "") {
+				return notJudgedByPolicy(s.stderr)
+			}
 			switch {
 			case s.f.onUploadError == "warn" || (s.f.onUploadError == "" && s.f.aggregate):
 				s.warnf("THE RESULTS WERE NOT UPLOADED TO OPENCTEM. The local reports are written%s; the job passes (--on-upload-error warn).",
@@ -274,6 +280,7 @@ func (s *scanJob) run(ctx context.Context) int {
 		}
 		s.status.Pushed = true
 		s.status.Upload = uploadDone
+		s.status.FailOnOutage = s.pr.FailOnOutage()
 		info := s.pr.Info()
 		s.logf("Uploaded to OpenCTEM run %s (%s @ %s): %d finding(s) new, %d updated",
 			info.RunID, platform.Sanitize(info.Repository), short(info.CommitSHA), up.FindingsCreated, up.FindingsUpdated)
@@ -713,6 +720,9 @@ func (s *scanJob) platformGate(ctx context.Context, failures int) int {
 	v, err := s.pr.Evaluate(ctx, failures, s.status.capabilityState())
 	if err != nil {
 		s.warnf("the OpenCTEM gate could not be reached: %s", platform.Sanitize(err.Error()))
+		if s.pr.FailOnOutage() && platform.Unreachable(err) {
+			return notJudgedByPolicy(s.stderr)
+		}
 		if s.f.onUploadError != "fail" && platform.Unreachable(err) {
 			s.warnf("THE VERDICT IS NOT KNOWN: an OpenCTEM outage does not fail the build (set OPENCTEM_ON_UPLOAD_ERROR=fail to fail it); the results are uploaded")
 			return s.outageGate("the platform gate is unreachable")

@@ -49,7 +49,7 @@ The formats are those of the importers: `csaf`, `cyclonedx`, `defectdojo`,
 | `--gate` | `false` | ask the platform's gate for the run's verdict after the upload |
 | `--aggregate` | `false` | upload into the run shared by all jobs of the pipeline; the pipeline's final `openctem-ci gate` job judges everything in it. Not with `--gate` |
 | `--receipt` | | write the receipt as JSON to this file |
-| `--on-upload-error` | `$OPENCTEM_ON_UPLOAD_ERROR` | `fail` (exit 2) or `warn` (exit 0 with a warning) when a file is not stored in full; by default an OpenCTEM outage (no connection, a timeout, 408, 429 or 5xx) warns and the job passes, and any other failure fails it |
+| `--on-upload-error` | `$OPENCTEM_ON_UPLOAD_ERROR` | `fail` (exit 2) or `warn` (exit 0 with a warning) when a file is not stored in full; by default an OpenCTEM outage (no connection, a timeout, 408, 429 or 5xx) warns and the job passes, and any other failure fails it. Your organization's gate policy can make an outage after the sign-in fail the job whatever is set here |
 
 ### Files through an import mapping
 

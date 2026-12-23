@@ -300,7 +300,11 @@ refused token, a request the platform rejects, a certificate the job does not
 trust (the log names `SSL_CERT_FILE`), a host name that does not exist.
 `--on-upload-error fail` (`OPENCTEM_ON_UPLOAD_ERROR=fail`) makes an outage fail
 the job as well, for pipelines that must not pass unjudged; `warn` makes every
-upload error a warning. The gate reads a pending report
+upload error a warning. The organization's gate policy can decide the same: the
+exchange then answers `fail_on_outage: true`, and an outage after it fails the
+job (exit 2) whatever the pipeline sets. The scan jobs of a shared run pass the
+setting on in their status file, so the gate job knows it when it cannot sign
+in; the file can only make the gate stricter. The gate reads a pending report
 only under its fixed name beside its status file, as a plain file of at most
 32 MiB; the platform refuses a report about another repository, so the
 report adds nothing the scan job's own token could not upload.

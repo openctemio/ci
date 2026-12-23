@@ -170,7 +170,19 @@ func cmdGate(ctx context.Context, args []string, stdout, stderr io.Writer, e env
 
 	if pr != nil {
 		v, err := pr.Evaluate(ctx, failures, states...)
+		failOnOutage := pr.FailOnOutage()
+		for _, st := range statuses {
+			failOnOutage = failOnOutage || st.FailOnOutage
+		}
 		switch {
+		case failOnOutage && err != nil && platform.Unreachable(err):
+			_, _ = fmt.Fprintf(stderr, "Warning: the OpenCTEM gate could not be reached: %s\n", platform.Sanitize(err.Error()))
+			return notJudgedByPolicy(stderr)
+		case failOnOutage && err == nil && notUploaded > 0 && outageOnlyFailure(v):
+			// OpenCTEM answers again, without the results its outage kept
+			// from it.
+			platform.WriteVerdict(stdout, v)
+			return notJudgedByPolicy(stderr)
 		case err == nil && notUploaded > 0 && failures == notUploaded && *onErr != "fail" && outageOnlyFailure(v):
 			// OpenCTEM answers again, but it fails the run only for what its
 			// outage kept from it: judged here, from those jobs' own results.

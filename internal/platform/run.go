@@ -275,6 +275,9 @@ type Run struct {
 	repoPolicy json.RawMessage
 	// secretKey hashes the raw secrets the job finds (from the exchange).
 	secretKey []byte
+	// failOnOutage: the organization's gate policy wants the job to fail
+	// when OpenCTEM stops answering (from the exchange).
+	failOnOutage bool
 }
 
 // SetRepoPolicy sends the repository file's gate settings with the verdict
@@ -291,6 +294,15 @@ func (r *Run) SecretKey(ctx context.Context) []byte {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return append([]byte(nil), r.secretKey...)
+}
+
+// FailOnOutage reports whether the organization's gate policy wants the job
+// to fail when OpenCTEM cannot be reached any more. It asks nothing: before a
+// sign-in succeeded the job cannot know, and the answer is false.
+func (r *Run) FailOnOutage() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.failOnOutage
 }
 
 // Info is what the platform says about the run.
@@ -415,6 +427,8 @@ func (r *Run) exchange(ctx context.Context, idToken string) (string, error) {
 		ExpiresAt time.Time `json:"expires_at"`
 		Aggregate bool      `json:"aggregate"`
 		SecretKey string    `json:"secret_key"`
+		// FailOnOutage is left out by a platform that does not know it.
+		FailOnOutage bool `json:"fail_on_outage"`
 	}
 	if err := r.do(ctx, kindExchange, "", "/api/v1/ci/oidc/exchange", body, &out); err != nil {
 		var se *StatusError
@@ -438,6 +452,7 @@ func (r *Run) exchange(ctx context.Context, idToken string) (string, error) {
 		return "", ErrNoAggregate
 	}
 	r.token, r.expiresAt, r.runID, r.info = out.Token, out.ExpiresAt, out.RunID, out.Info
+	r.failOnOutage = out.FailOnOutage
 	if k, err := base64.StdEncoding.DecodeString(out.SecretKey); err == nil && len(k) >= 32 {
 		r.secretKey = k
 	}
