@@ -46,6 +46,8 @@ type fakePlatform struct {
 	// leaves the verdict's reasons empty.
 	blocking  int
 	noReasons bool
+	// failOnOutage is the exchange answer's fail_on_outage.
+	failOnOutage bool
 }
 
 func (f *fakePlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -68,9 +70,13 @@ func (f *fakePlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write([]byte(`{"code":"CI_TOKEN_NOT_TRUSTED","message":"no trust configuration admits this job"}`))
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"run_id": "run-1", "token": "octci_test", "aggregate": m["aggregate"] == true,
+		out := map[string]any{"run_id": "run-1", "token": "octci_test", "aggregate": m["aggregate"] == true,
 			"expires_at": time.Now().Add(15 * time.Minute), "repository": "gitlab.com/acme/app", "commit_sha": "c0ffee",
-			"secret_key": "a2V5LWtleS1rZXkta2V5LWtleS1rZXkta2V5LWtleS0="})
+			"secret_key": "a2V5LWtleS1rZXkta2V5LWtleS1rZXkta2V5LWtleS0="}
+		if f.failOnOutage {
+			out["fail_on_outage"] = true
+		}
+		_ = json.NewEncoder(w).Encode(out)
 	case strings.HasSuffix(r.URL.Path, "/results"):
 		if r.Header.Get("Authorization") != "Bearer octci_test" {
 			w.WriteHeader(http.StatusUnauthorized)
