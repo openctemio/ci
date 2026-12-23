@@ -304,7 +304,9 @@ upload error a warning. The organization's gate policy can decide the same: the
 exchange then answers `fail_on_outage: true`, and an outage after it fails the
 job (exit 2) whatever the pipeline sets. The scan jobs of a shared run pass the
 setting on in their status file, so the gate job knows it when it cannot sign
-in; the file can only make the gate stricter. The gate reads a pending report
+in; the file can only make the gate stricter. It comes from the pipeline, so
+whoever can change the pipeline can also remove it: the setting protects against
+an outage, not against the owner of the pipeline. The gate reads a pending report
 only under its fixed name beside its status file, as a plain file of at most
 32 MiB; the platform refuses a report about another repository, so the
 report adds nothing the scan job's own token could not upload.
