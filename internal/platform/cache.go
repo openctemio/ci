@@ -50,6 +50,8 @@ type cachedRun struct {
 	ExpiresAt time.Time `json:"expires_at"`
 	Info      Info      `json:"info"`
 	SecretKey []byte    `json:"secret_key,omitempty"`
+	// FailOnOutage is Run.FailOnOutage of the exchange.
+	FailOnOutage bool `json:"fail_on_outage,omitempty"`
 }
 
 // jobID is the CI job's identity, "" when the job names none.
@@ -179,6 +181,7 @@ func (r *Run) loadCache() {
 		return
 	}
 	r.token, r.expiresAt, r.runID, r.info, r.fromCache = c.Token, c.ExpiresAt, c.RunID, c.Info, true
+	r.failOnOutage = c.FailOnOutage
 	if len(c.SecretKey) >= 32 {
 		r.secretKey = c.SecretKey
 	}
@@ -191,7 +194,8 @@ func (r *Run) saveCache() {
 	if path == "" || !privateDir(filepath.Dir(path), true) {
 		return
 	}
-	b, err := json.Marshal(cachedRun{RunID: r.runID, Token: r.token, ExpiresAt: r.expiresAt, Info: r.info, SecretKey: r.secretKey})
+	b, err := json.Marshal(cachedRun{RunID: r.runID, Token: r.token, ExpiresAt: r.expiresAt, Info: r.info, SecretKey: r.secretKey,
+		FailOnOutage: r.failOnOutage})
 	if err != nil {
 		return
 	}

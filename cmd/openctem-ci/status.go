@@ -32,6 +32,10 @@ type status struct {
 	// "skipped" (the job does not report, and UploadReason says why).
 	Upload       string `json:"upload,omitempty"`
 	UploadReason string `json:"upload_reason,omitempty"`
+	// FailOnOutage: the organization's gate policy wants a change that
+	// OpenCTEM could not judge to fail. The gate job reads it here too, for
+	// when it cannot sign in itself. It can only make the gate stricter.
+	FailOnOutage bool `json:"fail_on_outage,omitempty"`
 	// ErrorClass is the kind of failure of a scan that is not OK.
 	ErrorClass string `json:"error_class,omitempty"`
 	// Partial: the tool failed, and what it found before failing was

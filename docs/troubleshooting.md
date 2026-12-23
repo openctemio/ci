@@ -120,6 +120,17 @@ and a failure of the CI provider's own token endpoint fail the job.
 To fail the pipeline when OpenCTEM cannot judge it (a protected branch that
 must never pass unjudged), set `OPENCTEM_ON_UPLOAD_ERROR: fail`.
 
+`OpenCTEM could not be reached, so this change was not judged` (exit 2): your
+organization's gate policy has **Fail the job when the platform cannot be
+reached** turned on. OpenCTEM tells the job when it signs in, so an outage after
+that fails the job, whatever `OPENCTEM_ON_UPLOAD_ERROR` and `OPENCTEM_FAIL_ON`
+say. In a pipeline with a `gate` job, the scan jobs keep their reports and the
+`gate` job fails if OpenCTEM is still down. Run the job again when OpenCTEM
+answers; an administrator can change the setting. A job that gets no answer when
+it signs in does not know the setting and follows the pipeline's own settings.
+Exit code 1 always means findings that block, 2 that the result cannot be
+trusted.
+
 ## Untrusted certificate
 
 `the job does not trust OpenCTEM's TLS certificate` (exit 2): OpenCTEM, or a
