@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	github.com/openctemio/contract v1.6.0
-	github.com/openctemio/ctis/v2 v2.0.5
+	github.com/openctemio/ctis/v2 v2.0.6
 	github.com/openctemio/ctis/v2/interop/csaf v0.1.0
 	github.com/openctemio/ctis/v2/interop/cyclonedx v0.1.0
 	github.com/openctemio/ctis/v2/interop/openvex v0.1.0
