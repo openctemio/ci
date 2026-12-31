@@ -91,9 +91,17 @@ verify the signature and run exactly that digest.
     --certificate-identity-regexp '^https://github\.com/openctemio/ci/\.github/workflows/images\.yml@refs/(heads/main|tags/v[0-9.]+)$'
   ```
 
-- **SBOM and provenance.** Each platform image carries a BuildKit SBOM and a
-  max-mode provenance attestation (`docker buildx imagetools inspect
-  <image> --format '{{ json .SBOM }}'`).
+- **SBOM and provenance.** The multi-platform index has signed build
+  provenance, and each platform image a signed SPDX SBOM:
+
+  ```sh
+  gh attestation verify oci://ghcr.io/openctemio/ci-trivy@sha256:<digest> \
+    -R openctemio/ci
+  cosign verify-attestation --type spdxjson \
+    ghcr.io/openctemio/ci-trivy@sha256:<platform digest> \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    --certificate-identity-regexp '^https://github\.com/openctemio/ci/\.github/workflows/images\.yml@refs/(heads/main|tags/v[0-9.]+)$'
+  ```
 - **Multi-arch.** `linux/amd64` and `linux/arm64`, each built natively.
 
 ## Runtime hardening
