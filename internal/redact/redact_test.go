@@ -25,6 +25,29 @@ func TestRawSecrets(t *testing.T) {
 	}
 }
 
+// A secret made of several parts (a key id and its secret key) arrives with
+// the other half under ComponentSets. That half is a raw value too: known,
+// masked and checked. The values are made up.
+func TestComponentSecretIsKnown(t *testing.T) {
+	const half = "MADEUPEXAMPLEONLYsecretHalfNotAKey0000000"
+	match := "aws_secret_access_key = " + half
+	out := []byte(`[{"Secret":"AKIAMADEUPEXAMPLE000","Match":"AKIAMADEUPEXAMPLE000","ComponentSets":[{"components":[` +
+		`{"RuleID":"aws-secret-access-key","Secret":"` + half + `","Match":"` + match + `"}]}]}]`)
+	got := RawSecrets(importer.FormatBetterleaks, out)
+	if err := Check([]byte(`{"x":"`+half+`"}`), got); !errors.Is(err, ErrSecretInOutput) {
+		t.Fatalf("the other half is not caught: %d known values, err %v", len(got), err)
+	}
+	r := &ctis.Report{Findings: []ctis.Finding{{
+		Type: ctis.FindingTypeSecret, Title: "AWS key", Description: "near: " + match,
+		Location: &ctis.FindingLocation{Path: "a.py", Snippet: match},
+	}}}
+	Report(r, got)
+	b, _ := json.Marshal(r)
+	if err := Check(b, []string{half}); err != nil {
+		t.Fatalf("the other half is left in the report: %s", b)
+	}
+}
+
 // Every field of the report is masked, not only the secret's own members.
 func TestReportMasksEverywhere(t *testing.T) {
 	r := &ctis.Report{Findings: []ctis.Finding{{

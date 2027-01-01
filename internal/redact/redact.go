@@ -28,15 +28,22 @@ const minLen = 4
 const maxSecrets = 100000
 
 // RawSecrets returns the raw values a secret scanner reported in its native
-// output (gitleaks-compatible JSON: Secret and Match of each leak). Other
+// output (gitleaks-compatible JSON: Secret and Match of each leak, and of
+// every component of a secret made of several parts). Other
 // formats carry no raw secret field and return nil.
 func RawSecrets(format importer.Format, output []byte) []string {
 	if format != importer.FormatBetterleaks && format != importer.FormatGitleaks {
 		return nil
 	}
-	var leaks []struct {
+	type part struct {
 		Secret string `json:"Secret"`
 		Match  string `json:"Match"`
+	}
+	var leaks []struct {
+		part
+		ComponentSets []struct {
+			Components []part `json:"components"`
+		} `json:"ComponentSets"`
 	}
 	if err := json.Unmarshal(output, &leaks); err != nil {
 		return nil
@@ -53,6 +60,12 @@ func RawSecrets(format importer.Format, output []byte) []string {
 	for _, l := range leaks {
 		add(l.Secret)
 		add(l.Match)
+		for _, set := range l.ComponentSets {
+			for _, c := range set.Components {
+				add(c.Secret)
+				add(c.Match)
+			}
+		}
 	}
 	return out
 }
