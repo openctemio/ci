@@ -469,6 +469,9 @@ func (s *scanJob) convert(ctx context.Context, res *scanner.Result, secretKey []
 	if r.Tool.Version == "" {
 		r.Tool.Version = res.Version
 	}
+	if res.Rules != nil {
+		r.Tool.Content = append(r.Tool.Content, ctis.ToolContent{Name: scanner.RulesContentName, SHA256: res.Rules.SHA256})
+	}
 	// The capability this job implements: a hint the platform reads from
 	// the io.openctem extension (it files the report under the capability of
 	// the run it is bound to, never under this value alone).

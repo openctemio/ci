@@ -78,6 +78,8 @@ type Result struct {
 	// UnusedConfig lists the scanner configuration and ignore files found in
 	// the scanned tree. They were not used.
 	UnusedConfig []string
+	// Rules describes sast rules read from a path, nil otherwise.
+	Rules *PathRules
 	// Partial: the tool failed (Run also returns its error), but it had
 	// written a report. The results in it are what the tool found before it
 	// failed, never a complete scan.
@@ -224,6 +226,13 @@ func Run(ctx context.Context, c capability.Capability, opts Options) (*Result, e
 	}
 	unused := unusedConfig(c.Tool, env, opts.Target, opts.Root)
 	version := Version(ctx, c.Tool, opts.Environ)
+	var rules *PathRules
+	if c.Name == "sast" {
+		// Read before the engine runs: what it is about to load.
+		if cfg, err := sastRules(opts.SASTRules); err == nil {
+			rules = pathRules(cfg, opts.Target)
+		}
+	}
 	start := time.Now()
 	cmd := exec.CommandContext(ctx, bin, argv[1:]...) // #nosec G204 -- fixed argv from Command, no shell
 	cmd.Env = env
@@ -254,7 +263,7 @@ func Run(ctx context.Context, c capability.Capability, opts Options) (*Result, e
 		if err != nil || len(bytes.TrimSpace(data)) == 0 {
 			return nil
 		}
-		return &Result{Tool: c.Tool, Version: version, Output: ws.relative(c.Tool, opts.Target, data), Format: format, Duration: dur, Partial: true, UnusedConfig: unused}
+		return &Result{Tool: c.Tool, Version: version, Output: ws.relative(c.Tool, opts.Target, data), Format: format, Duration: dur, Partial: true, UnusedConfig: unused, Rules: rules}
 	}
 	if ctx.Err() == context.DeadlineExceeded {
 		return partial(), fmt.Errorf("%w: %s did not finish within %s (raise --timeout, or scan a part with --target)",
@@ -267,7 +276,7 @@ func Run(ctx context.Context, c capability.Capability, opts Options) (*Result, e
 	if err != nil {
 		return nil, fmt.Errorf("%s wrote no report: %w: %s%s", c.Tool, err, lastLines(stderr.String(), 8), Hint(c.Tool, stderr.String()))
 	}
-	return &Result{Tool: c.Tool, Version: version, Output: ws.relative(c.Tool, opts.Target, data), Format: format, Duration: dur, UnusedConfig: unused}, nil
+	return &Result{Tool: c.Tool, Version: version, Output: ws.relative(c.Tool, opts.Target, data), Format: format, Duration: dur, UnusedConfig: unused, Rules: rules}, nil
 }
 
 // DefaultSASTExcludes are the paths a SAST scan skips: dependencies, build
