@@ -62,6 +62,7 @@ func cmdGate(ctx context.Context, args []string, stdout, stderr io.Writer, e env
 		cfg := platform.ConfigFromEnv(e.getenv)
 		cfg.Aggregate = true
 		cfg.UserAgent = "openctem-ci/" + Version
+		cfg.OnBusyWait = noteBusy(stderr)
 		if r, err := platform.New(cfg); err == nil {
 			pr = r
 			raw, name, err := repopolicy.Load(info.Workspace)
@@ -85,6 +86,9 @@ func cmdGate(ctx context.Context, args []string, stdout, stderr io.Writer, e env
 		}
 	}
 
+	// busy: OpenCTEM stayed busy for a request of this job or of a scan job.
+	busy := false
+
 	// Catch up: upload, with this job's own token into the same run, every
 	// report a scan job kept because its own upload failed.
 	if pr != nil {
@@ -93,13 +97,17 @@ func cmdGate(ctx context.Context, args []string, stdout, stderr io.Writer, e env
 				continue
 			}
 			if err := uploadPending(ctx, pr, st); err != nil {
+				st.Busy = platform.Busy(err)
+				if st.Busy {
+					_, _ = fmt.Fprintf(stderr, "Warning: %s\n", busyNotJudged)
+				}
 				_, _ = fmt.Fprintf(stderr, "Warning: the %s results kept by their job could not be uploaded: %s\n",
 					platform.Sanitize(name), platform.Sanitize(err.Error()))
 				st.UploadReason = uploadClass(err)
 				statuses[name] = st
 				continue
 			}
-			st.Pushed, st.Upload, st.UploadReason = true, uploadDone, ""
+			st.Pushed, st.Upload, st.UploadReason, st.Busy = true, uploadDone, "", false
 			statuses[name] = st
 			_, _ = fmt.Fprintf(stdout, "Uploaded the %s results its job could not upload.\n", platform.Sanitize(name))
 		}
@@ -131,6 +139,7 @@ func cmdGate(ctx context.Context, args []string, stdout, stderr io.Writer, e env
 			state, failures = "not uploaded"+parenthesize(st.UploadReason), failures+1
 			if outageReason(st.UploadReason) {
 				notUploaded++
+				busy = busy || st.Busy
 			}
 			cs = platform.CapabilityState{Name: c.Name, Tool: st.Tool, State: uploadFailed, Reason: st.UploadReason}
 		}
@@ -174,19 +183,29 @@ func cmdGate(ctx context.Context, args []string, stdout, stderr io.Writer, e env
 		for _, st := range statuses {
 			failOnOutage = failOnOutage || st.FailOnOutage
 		}
+		busy = busy || platform.Busy(err)
+		gateError := "the OpenCTEM gate could not be reached"
+		if platform.Busy(err) {
+			gateError = busyNotJudged
+		}
 		switch {
 		case failOnOutage && err != nil && platform.Unreachable(err):
-			_, _ = fmt.Fprintf(stderr, "Warning: the OpenCTEM gate could not be reached: %s\n", platform.Sanitize(err.Error()))
-			return notJudgedByPolicy(stderr)
+			_, _ = fmt.Fprintf(stderr, "Warning: %s: %s\n", gateError, platform.Sanitize(err.Error()))
+			return notJudgedByPolicy(stderr, platform.Busy(err))
 		case failOnOutage && err == nil && notUploaded > 0 && outageOnlyFailure(v):
 			// OpenCTEM answers again, without the results its outage kept
 			// from it.
 			platform.WriteVerdict(stdout, v)
-			return notJudgedByPolicy(stderr)
+			return notJudgedByPolicy(stderr, busy)
 		case err == nil && notUploaded > 0 && failures == notUploaded && *onErr != "fail" && outageOnlyFailure(v):
 			// OpenCTEM answers again, but it fails the run only for what its
 			// outage kept from it: judged here, from those jobs' own results.
 			platform.WriteVerdict(stdout, v)
+			if busy {
+				_, _ = fmt.Fprintf(stderr, "Warning: %s. Its verdict fails the run only for the %d capability(ies) it had not received; that does not fail the build (set OPENCTEM_ON_UPLOAD_ERROR=fail to fail it)\n", busyNotJudged, notUploaded)
+				failures = 0
+				break
+			}
 			_, _ = fmt.Fprintf(stderr, "Warning: OpenCTEM fails the run only for the %d capability(ies) it could not receive while it was down; an OpenCTEM outage does not fail the build (set OPENCTEM_ON_UPLOAD_ERROR=fail to fail it)\n", notUploaded)
 			failures = 0
 		case err == nil:
@@ -196,13 +215,17 @@ func cmdGate(ctx context.Context, args []string, stdout, stderr io.Writer, e env
 			}
 			return gate.ExitPass
 		default:
-			_, _ = fmt.Fprintf(stderr, "Warning: the OpenCTEM gate could not be reached: %s\n", platform.Sanitize(err.Error()))
+			_, _ = fmt.Fprintf(stderr, "Warning: %s: %s\n", gateError, platform.Sanitize(err.Error()))
 			if *onErr == "fail" || !platform.Unreachable(err) {
 				if h := platform.TrustHint(err); h != "" {
 					_, _ = fmt.Fprintf(stderr, "Fix: %s\n", h)
 				}
 				if *failOn == "" {
-					_, _ = fmt.Fprintln(stderr, "Error: the platform gate is unreachable and no --fail-on threshold is set")
+					why := "the platform gate is unreachable"
+					if busy {
+						why = "OpenCTEM is busy"
+					}
+					_, _ = fmt.Fprintf(stderr, "Error: %s and no --fail-on threshold is set\n", why)
 					return gate.ExitError
 				}
 				break
@@ -210,6 +233,10 @@ func cmdGate(ctx context.Context, args []string, stdout, stderr io.Writer, e env
 			// An outage of the platform does not fail the build: what did not
 			// reach it because it is down is judged here, from its job's results.
 			failures -= notUploaded
+			if busy {
+				_, _ = fmt.Fprintln(stderr, "Warning: THE VERDICT IS NOT KNOWN: a busy OpenCTEM does not fail the build (set OPENCTEM_ON_UPLOAD_ERROR=fail to fail it)")
+				break
+			}
 			_, _ = fmt.Fprintln(stderr, "Warning: THE VERDICT IS NOT KNOWN: an OpenCTEM outage does not fail the build (set OPENCTEM_ON_UPLOAD_ERROR=fail to fail it)")
 		}
 		if *failOn != "" {
@@ -221,6 +248,10 @@ func cmdGate(ctx context.Context, args []string, stdout, stderr io.Writer, e env
 		return gate.ExitError
 	}
 	if *failOn == "" {
+		if busy {
+			_, _ = fmt.Fprintln(stdout, busyNotJudged+".")
+			return gate.ExitPass
+		}
 		_, _ = fmt.Fprintln(stdout, "No gate: every capability reported (set --fail-on or report to OpenCTEM for a verdict).")
 		return gate.ExitPass
 	}
@@ -229,7 +260,7 @@ func cmdGate(ctx context.Context, args []string, stdout, stderr io.Writer, e env
 		_, _ = fmt.Fprintf(stderr, "Error: %v\n", err)
 		return gate.ExitError
 	}
-	return gate.Print(stdout, r)
+	return printLocalGate(stdout, r, busy)
 }
 
 // outageOnlyFailure reports whether a failing verdict fails only because

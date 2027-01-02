@@ -3,7 +3,6 @@ package platform
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -74,8 +73,9 @@ func uploadRef(id, location string) string {
 func (r *Run) awaitUpload(ctx context.Context, id string, out pollReply) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, r.cfg.UploadTimeout)
 	defer cancel()
-	failures := 0
+	failures, busy := 0, 0
 	for {
+		began := time.Now()
 		var status int
 		var retryAfter string
 		err := r.onRun(ctx, func(tok, runID string) error {
@@ -83,6 +83,14 @@ func (r *Run) awaitUpload(ctx context.Context, id string, out pollReply) (bool, 
 			status, retryAfter, e = r.getOnce(ctx, tok, runPath(runID, "results/"+url.PathEscape(id))+"?wait="+strconv.Itoa(int(pollWait/time.Second)), out)
 			return e
 		})
+		if r.waitsFor(err) {
+			// A busy poll is not a failure. onRun renews the run token.
+			busy++
+			if !r.waitBusy(ctx, err, busy, time.Since(began), runCredential{r}) {
+				return false, nil
+			}
+			continue
+		}
 		if err != nil {
 			if ctx.Err() != nil || failures >= r.cfg.Retries || !retryable(kindEvaluate, status, transportErr(status, err)) {
 				return false, nil
@@ -178,9 +186,4 @@ func gateRetryWait(retryAfter string) time.Duration {
 		d = time.Duration(min(s, 3600)) * time.Second
 	}
 	return min(max(d, time.Second), gateRetryCap)
-}
-
-func isIngestPending(err error) bool {
-	var se *StatusError
-	return errors.As(err, &se) && se.Status == http.StatusServiceUnavailable && se.Code == codeIngestPend
 }

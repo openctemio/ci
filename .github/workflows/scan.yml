@@ -135,7 +135,8 @@ jobs:
     name: ${{ matrix.capability }}
     needs: plan
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # Room for the wait for a busy OpenCTEM (OPENCTEM_GATE_WAIT, 10 minutes).
+    timeout-minutes: 60
     permissions:
       contents: read
       id-token: write
@@ -207,7 +208,8 @@ jobs:
     needs: [plan, scan]
     if: always() && needs.plan.result == 'success'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # The same room here: the verdict can wait too.
+    timeout-minutes: 25
     permissions:
       contents: read
       id-token: write

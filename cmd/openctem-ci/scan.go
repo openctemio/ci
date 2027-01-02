@@ -123,6 +123,8 @@ type scanJob struct {
 	pr     *platform.Run
 	status status
 	gitFn  gitRunner
+	// busy: the job stopped waiting for a busy OpenCTEM.
+	busy bool
 }
 
 // git is the git runner (tests replace scanJob.gitFn).
@@ -256,14 +258,25 @@ func (s *scanJob) run(ctx context.Context) int {
 			s.status.Upload, s.status.UploadReason = uploadFailed, uploadClass(err)
 			s.status.OK = true
 			s.status.FailOnOutage = s.pr.FailOnOutage()
+			s.busy = platform.Busy(err)
+			s.status.Busy = s.busy
+			if s.busy {
+				s.warnf("%s. The results were not uploaded; the local reports are written.", busyNotJudged)
+			}
 			s.savePending(ctisJSON)
 			s.saveStatus()
 			// In a shared run the gate job uploads a kept report again, and
 			// fails if OpenCTEM is still down: this job does not need to.
 			if s.status.FailOnOutage && platform.Unreachable(err) && (!s.f.aggregate || s.status.Pending == "") {
-				return notJudgedByPolicy(s.stderr)
+				return notJudgedByPolicy(s.stderr, s.busy)
 			}
 			switch {
+			case s.busy && (s.f.onUploadError == "warn" || (s.f.onUploadError == "" && s.f.aggregate)):
+				s.warnf("This job is not failed for it (--on-upload-error warn)%s.", pendingNote(s.status.Pending))
+				return s.localGate("")
+			case s.busy && s.f.onUploadError == "":
+				s.warnf("A busy OpenCTEM does not fail the build (set OPENCTEM_ON_UPLOAD_ERROR=fail to fail it).")
+				return s.outageGate("OpenCTEM is busy")
 			case s.f.onUploadError == "warn" || (s.f.onUploadError == "" && s.f.aggregate):
 				s.warnf("THE RESULTS WERE NOT UPLOADED TO OPENCTEM. The local reports are written%s; the job passes (--on-upload-error warn).",
 					pendingNote(s.status.Pending))
@@ -373,6 +386,7 @@ func (s *scanJob) openRun() error {
 	cfg := platform.ConfigFromEnv(s.e.getenv)
 	cfg.Aggregate = s.f.aggregate
 	cfg.UserAgent = "openctem-ci/" + Version
+	cfg.OnBusyWait = noteBusy(s.stderr)
 	pr, err := platform.New(cfg)
 	if err != nil {
 		if tenant == "" {
@@ -719,13 +733,25 @@ func (s *scanJob) saveStatus() {
 func (s *scanJob) platformGate(ctx context.Context, failures int) int {
 	v, err := s.pr.Evaluate(ctx, failures, s.status.capabilityState())
 	if err != nil {
-		s.warnf("the OpenCTEM gate could not be reached: %s", platform.Sanitize(err.Error()))
+		s.busy = platform.Busy(err)
+		what := "the OpenCTEM gate could not be reached"
+		if s.busy {
+			what = busyNotJudged
+		}
+		s.warnf("%s: %s", what, platform.Sanitize(err.Error()))
 		if s.pr.FailOnOutage() && platform.Unreachable(err) {
-			return notJudgedByPolicy(s.stderr)
+			return notJudgedByPolicy(s.stderr, s.busy)
 		}
 		if s.f.onUploadError != "fail" && platform.Unreachable(err) {
+			if s.busy {
+				s.warnf("THE VERDICT IS NOT KNOWN: a busy OpenCTEM does not fail the build (set OPENCTEM_ON_UPLOAD_ERROR=fail to fail it); the results are uploaded")
+				return s.outageGate("OpenCTEM is busy")
+			}
 			s.warnf("THE VERDICT IS NOT KNOWN: an OpenCTEM outage does not fail the build (set OPENCTEM_ON_UPLOAD_ERROR=fail to fail it); the results are uploaded")
 			return s.outageGate("the platform gate is unreachable")
+		}
+		if s.busy {
+			return s.localGate("OpenCTEM is busy")
 		}
 		return s.localGate("the platform gate is unreachable")
 	}
@@ -742,6 +768,10 @@ func (s *scanJob) platformGate(ctx context.Context, failures int) int {
 func (s *scanJob) outageGate(why string) int {
 	if s.f.failOn != "" {
 		return s.localGate(why)
+	}
+	if s.busy {
+		s.logf("%s, and no --fail-on threshold is set.", busyNotJudged)
+		return gate.ExitPass
 	}
 	s.logf("No verdict: %s and no --fail-on threshold is set; the job passes.", why)
 	return gate.ExitPass
@@ -766,7 +796,7 @@ func (s *scanJob) localGate(why string) int {
 		_, _ = fmt.Fprintf(s.stderr, "Error: %v\n", err)
 		return gate.ExitError
 	}
-	return gate.Print(s.stdout, r)
+	return printLocalGate(s.stdout, r, s.busy)
 }
 
 func appendStepSummary(path string, c capability.Capability, t gate.Tally, unused []string) {

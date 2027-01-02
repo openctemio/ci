@@ -25,7 +25,7 @@ options:
 definitions:
   scan: &scan
     oidc: true # BITBUCKET_STEP_OIDC_TOKEN for this step
-    max-time: 45
+    max-time: 60
     artifacts:
       - openctem-out/**
   caches:

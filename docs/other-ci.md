@@ -55,6 +55,11 @@ URI to a static https location and publishes the two files Jenkins shows
 there. Multibranch pull request builds (`PR-<n>`) are refused unless the
 trust admits them.
 
+**All four.** A busy OpenCTEM is waited for, which makes the job longer; see
+[job time limits](troubleshooting.md#job-time-limits). Bitbucket, CircleCI and
+Jenkins give a job one identity token, so the wait for the sign-in ends when
+that token would expire, and the change is reported as not judged.
+
 ## Security
 
 - No stored secret. The CI system's token is good for one exchange and is

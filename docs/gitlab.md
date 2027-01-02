@@ -139,6 +139,7 @@ is never closed for that.
 
 - The trust configuration must admit the `schedule` pipeline source (leave
   **Events** empty, or add it).
+- A busy OpenCTEM is waited for ([job time limits](troubleshooting.md#job-time-limits)).
 - A large history takes longer: raise the job timeout, and pass
   `OPENCTEM_SCAN_ARGS: "--timeout 2h"` for the tool's own limit.
 - To report without marking the scheduled pipeline red, set

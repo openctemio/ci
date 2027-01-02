@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -48,6 +50,10 @@ type fakePlatform struct {
 	noReasons bool
 	// failOnOutage is the exchange answer's fail_on_outage.
 	failOnOutage bool
+	// retryAfter is sent with the forced statuses (a busy platform).
+	retryAfter string
+	// downCode and downMessage are the error body of the forced statuses.
+	downCode, downMessage string
 }
 
 func (f *fakePlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -56,8 +62,11 @@ func (f *fakePlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	if f.down != 0 || (f.downUploads != 0 && strings.HasSuffix(r.URL.Path, "/results")) ||
 		(f.downEvaluate != 0 && strings.HasSuffix(r.URL.Path, "/evaluate")) {
+		if f.retryAfter != "" {
+			w.Header().Set("Retry-After", f.retryAfter)
+		}
 		w.WriteHeader(max(f.down, f.downUploads, f.downEvaluate))
-		_, _ = w.Write([]byte(`{"message":"Service Unavailable"}`))
+		_, _ = fmt.Fprintf(w, `{"code":%q,"message":%q}`, f.downCode, cmp.Or(f.downMessage, "Service Unavailable"))
 		return
 	}
 	switch {

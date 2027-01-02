@@ -88,7 +88,7 @@ many steps it has. `OPENCTEM_TOKEN_CACHE=off` turns this off.
 
 ## Uploads
 
-A failed upload is retried (network errors, 429 with `Retry-After`, 5xx).
+A failed upload is retried (network errors, 5xx; a [busy platform](#openctem-is-busy) is waited for).
 When it still fails:
 
 - a scan job with `--aggregate` passes with `THE RESULTS WERE NOT UPLOADED`
@@ -113,7 +113,7 @@ Only a request to OpenCTEM that got no answer, or an answer of 408, 429 or
 5xx, is an outage. From the runner a refused connection looks the same as a
 platform that is down, so a blocked egress or a wrong port in
 `OPENCTEM_API_URL` also passes with the warning: the log names the address.
-A rate limit (429) counts as an outage. An answer that is not OpenCTEM's (a
+A rate limit (429) that outlasts the wait does not fail the build either ([below](#openctem-is-busy)). An answer that is not OpenCTEM's (a
 body that does not decode), a TLS alert, a host name that does not exist,
 and a failure of the CI provider's own token endpoint fail the job.
 
@@ -130,6 +130,39 @@ answers; an administrator can change the setting. A job that gets no answer when
 it signs in does not know the setting and follows the pipeline's own settings.
 Exit code 1 always means findings that block, 2 that the result cannot be
 trusted.
+
+## OpenCTEM is busy
+
+`Not judged yet: OpenCTEM is busy`: OpenCTEM kept answering 429 or 503 with
+`Retry-After` until the job stopped waiting (`OPENCTEM_GATE_WAIT`, default
+10 minutes; or, outside GitHub and Azure DevOps, until the job's identity
+token would have expired). The change has no verdict. By default the job does
+not fail for it (exit 0; findings over `OPENCTEM_FAIL_ON` still exit 1); with
+`OPENCTEM_ON_UPLOAD_ERROR: fail`, or the gate policy above, it exits 2. Run
+the job again later, or raise `OPENCTEM_GATE_WAIT` (and the CI job's own time
+limit).
+
+A message that says OpenCTEM `cannot verify the CI provider's token` or `is not
+accepting CI uploads` is a fault, not a busy platform: it is not waited for and
+is handled as an outage. Tell your OpenCTEM administrator.
+
+### Job time limits
+
+A job that waits runs longer, up to `OPENCTEM_GATE_WAIT` (10 minutes) more for
+each `openctem-ci` process. A job stopped by its own time limit is reported by
+the CI system as failed or cancelled, and its log already says that it was
+waiting. The reusable GitHub workflow and the pipelines in
+[`examples/`](../examples/) leave room for the default. Check these limits
+yourself:
+
+- GitLab CI: the templates set none, so the project's job timeout applies (1
+  hour by default).
+- GitHub, your own job with several capabilities: each capability waits on its
+  own, so leave room in `timeout-minutes` for each.
+- CircleCI: the plan's maximum job run time, and `no_output_timeout` (10
+  minutes by default; a waiting job writes a line every few minutes at most).
+- Jenkins, Azure Pipelines and Bitbucket: a pipeline you wrote keeps its own
+  limit.
 
 ## Untrusted certificate
 

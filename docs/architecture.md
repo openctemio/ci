@@ -120,7 +120,33 @@ OpenCTEM is not shown again:
 - A `201` from an older platform is read as before.
 - `POST .../evaluate` may answer `503` with code `INGEST_PENDING` while uploads
   are applied. The job asks again, honouring `Retry-After` (each wait capped at
-  30s), until `OPENCTEM_GATE_WAIT` is used up. Other 503s keep the retry count.
+  30s), until `OPENCTEM_GATE_WAIT` is used up.
+
+### A busy platform
+
+- Busy is 429, 503 with `Retry-After`, or 503 `INGEST_PENDING`. Any other 5xx,
+  and no connection, are an outage as before (`OPENCTEM_RETRIES`).
+- Two answers are faults although they carry `Retry-After`:
+  `CI_ISSUER_UNAVAILABLE` (the CI provider's token cannot be verified) and
+  `SERVICE_UNAVAILABLE` with `CI uploads are not available right now`. They
+  take the outage path, and the log says which of the two it was.
+- A busy answer to the sign-in, an upload, an upload poll or the verdict is
+  waited out as `Retry-After` says (at most 2 minutes per wait; without it, the
+  retry backoff) and does not use up a retry. All of one process's requests
+  share one budget, `OPENCTEM_GATE_WAIT`, which counts the waits and the busy
+  requests.
+  The log says so at the first wait and about once a minute after, so a job
+  stopped by its own time limit still shows that it was not judged yet.
+- With `OPENCTEM_GATE_WAIT=0` nothing is waited for: a busy answer is repeated
+  `OPENCTEM_RETRIES` times like any transient failure, then the job gives up.
+- The run token is renewed as usual. The identity token of the sign-in is
+  renewed on GitHub and Azure DevOps when it would expire during a wait; other
+  providers give a job one token, so the job stops waiting instead of sending
+  an expired one (the token's `exp` is read, not verified, only for this).
+- When the job stops waiting, the change is not judged: the log says `Not
+  judged yet: OpenCTEM is busy` and never that the job passed. Exit codes are
+  those of an outage. A job that was busy at sign-in does not know the
+  organization's gate policy.
 
 ### Large reports
 
@@ -290,7 +316,7 @@ only a report that still cannot be uploaded counts as not uploaded.
 
 An outage of OpenCTEM never fails the build by default. An outage is no
 connection (refused, reset, a time limit, a resolver that does not answer)
-or an answer of 408, 429 or 5xx after the retries. Then a job that is its own
+or an answer of 408, 429 or 5xx after the retries (for a busy answer, [after the wait](#a-busy-platform)). Then a job that is its own
 gate (no `--aggregate`) passes with `THE RESULTS WERE NOT UPLOADED: OpenCTEM
 could not be reached`, and the gate job passes with `THE VERDICT IS NOT
 KNOWN`; with `--fail-on` the local gate decides on the job's own results

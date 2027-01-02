@@ -123,9 +123,13 @@ type Config struct {
 	// Retries is how often a request is repeated after a transient failure
 	// (default 3; negative: never). See retryable for what is transient.
 	Retries int
-	// GateWait is the total wait at evaluate for the run's uploads to be
-	// applied by the platform (default 10m; negative: do not wait).
+	// GateWait is the total wait for a busy platform, over sign-in, upload
+	// and verdict, including the wait at evaluate for the run's uploads to
+	// be applied (default 10m; negative: do not wait).
 	GateWait time.Duration
+	// OnBusyWait is told at the first wait for a busy platform and about
+	// once a minute after: how long the job has waited, and its budget.
+	OnBusyWait func(waited, budget time.Duration)
 	// Getenv reads the environment.
 	Getenv func(string) string
 }
@@ -278,6 +282,13 @@ type Run struct {
 	// failOnOutage: the organization's gate policy wants the job to fail
 	// when OpenCTEM stops answering (from the exchange).
 	failOnOutage bool
+
+	// busySpent is how much of the busy budget is used (busy.go). It has its
+	// own lock: the sign-in waits with mu held.
+	busyMu    sync.Mutex
+	busySpent time.Duration
+	// busyNoteAt is the waited time at which OnBusyWait is told next.
+	busyNoteAt time.Duration
 }
 
 // SetRepoPolicy sends the repository file's gate settings with the verdict
@@ -430,7 +441,8 @@ func (r *Run) exchange(ctx context.Context, idToken string) (string, error) {
 		// FailOnOutage is left out by a platform that does not know it.
 		FailOnOutage bool `json:"fail_on_outage"`
 	}
-	if err := r.do(ctx, kindExchange, "", "/api/v1/ci/oidc/exchange", body, &out); err != nil {
+	cred := &workloadCredential{r: r, body: body}
+	if err := r.do(ctx, kindExchange, cred, "", "/api/v1/ci/oidc/exchange", body, &out); err != nil {
 		var se *StatusError
 		if errors.As(err, &se) && se.Status == http.StatusUnauthorized {
 			if strings.HasPrefix(se.Message, "The CI token was not accepted") {
@@ -551,9 +563,14 @@ type StatusError struct {
 	// Code is the platform's fixed error code, when it sent one.
 	Code    string
 	Message string
+	// RetryAfter is the reply's Retry-After header.
+	RetryAfter string
 }
 
 func (e *StatusError) Error() string {
+	if f := fault(e); f != "" {
+		return fmt.Sprintf("status %d: %s (%s)", e.Status, f, e.Message)
+	}
 	if e.Message == "" {
 		return fmt.Sprintf("status %d", e.Status)
 	}
@@ -626,45 +643,56 @@ var sleep = func(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// do sends a JSON request to the platform, repeating it after a transient
-// failure (retryable). The bearer is never part of an error. A large body
-// goes gzip-compressed.
-func (r *Run) do(ctx context.Context, kind requestKind, bearer, path string, body, out any) error {
-	b, err := json.Marshal(body)
-	if err != nil {
-		return err
+// encodeBody is body as JSON, gzip-compressed when it is large.
+func encodeBody(body any) (b []byte, encoding string, err error) {
+	if b, err = json.Marshal(body); err != nil {
+		return nil, "", err
 	}
-	encoding := ""
 	if len(b) >= gzipFrom {
 		var z bytes.Buffer
 		zw := gzip.NewWriter(&z)
 		if _, err := zw.Write(b); err != nil {
-			return err
+			return nil, "", err
 		}
 		if err := zw.Close(); err != nil {
-			return err
+			return nil, "", err
 		}
 		b, encoding = z.Bytes(), "gzip"
+	}
+	return b, encoding, nil
+}
+
+// do sends a JSON request to the platform. A busy answer is waited out
+// within the run's budget (waitBusy); another transient failure is repeated
+// Retries times (retryable). The bearer is never part of an error.
+func (r *Run) do(ctx context.Context, kind requestKind, cred credential, bearer, path string, body, out any) error {
+	b, encoding, err := encodeBody(body)
+	if err != nil {
+		return err
 	}
 	timeout := r.cfg.RequestTimeout
 	if kind == kindUpload {
 		timeout = r.cfg.UploadTimeout
 	}
-	// While the platform still applies the run's uploads, the verdict
-	// request is asked again within the gate wait budget (the requests
-	// and the waits count); that wait is separate from the retries.
-	budget, spent := r.cfg.gateWait(), time.Duration(0)
+	busy := 0
 	for attempt := 1; ; attempt++ {
 		began := time.Now()
 		status, retryAfter, err := r.once(ctx, timeout, bearer, path, b, encoding, out)
-		if kind == kindEvaluate && isIngestPending(err) {
-			wait := gateRetryWait(retryAfter)
-			spent += time.Since(began) + wait
-			if spent > budget {
+		if r.waitsFor(err) {
+			busy++
+			if !r.waitBusy(ctx, err, busy, time.Since(began), cred) {
 				return err
 			}
-			if serr := sleep(ctx, wait); serr != nil {
+			next, rerr := cred.renew(ctx, bearer)
+			if errors.Is(rerr, ErrRefused) {
+				return rerr
+			}
+			if rerr != nil {
 				return err
+			}
+			bearer = next
+			if b, encoding, rerr = encodeBody(body); rerr != nil {
+				return rerr
 			}
 			attempt--
 			continue
@@ -748,13 +776,14 @@ func replyError(resp *http.Response) error {
 	if e.Code != "" && msg != "" {
 		msg = e.Code + ": " + msg
 	}
-	return &StatusError{Status: resp.StatusCode, Code: cut(Sanitize(e.Code), maxLabel), Message: Sanitize(msg)}
+	return &StatusError{Status: resp.StatusCode, Code: cut(Sanitize(e.Code), maxLabel), Message: Sanitize(msg),
+		RetryAfter: cut(Sanitize(resp.Header.Get("Retry-After")), maxLabel)}
 }
 
 // call runs an authenticated request on the run.
 func (r *Run) call(ctx context.Context, kind requestKind, action string, body, out any) error {
 	return r.onRun(ctx, func(tok, runID string) error {
-		return r.do(ctx, kind, tok, runPath(runID, action), body, out)
+		return r.do(ctx, kind, runCredential{r}, tok, runPath(runID, action), body, out)
 	})
 }
 
