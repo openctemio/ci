@@ -157,6 +157,14 @@ func cmdUpload(ctx context.Context, args []string, stdout, stderr io.Writer, e e
 	outageOK := func(err error) bool { return f.onUploadError != "fail" && platform.Unreachable(err) }
 	if u.authErr != nil {
 		// Nothing can reach the run: the gate cannot be asked either.
+		if platform.Busy(u.authErr) {
+			_, _ = fmt.Fprintf(stderr, "Warning: %s. NOTHING WAS UPLOADED.\n", busyNotJudged)
+			if outageOK(u.authErr) {
+				_, _ = fmt.Fprintf(stderr, "Warning: %s\nWarning: a busy OpenCTEM does not fail the build (set OPENCTEM_ON_UPLOAD_ERROR=fail to fail it)\n",
+					platform.Sanitize(u.authErr.Error()))
+				return gate.ExitPass
+			}
+		}
 		if outageOK(u.authErr) {
 			_, _ = fmt.Fprintf(stderr, "Warning: %s\nWarning: NOTHING WAS UPLOADED: OpenCTEM could not be reached; an OpenCTEM outage does not fail the build (set OPENCTEM_ON_UPLOAD_ERROR=fail to fail it)\n",
 				platform.Sanitize(u.authErr.Error()))
@@ -167,8 +175,15 @@ func cmdUpload(ctx context.Context, args []string, stdout, stderr io.Writer, e e
 	failed := u.receipt.Total.FilesFailed
 	code := gate.ExitPass
 	if failed > 0 {
+		if u.busy {
+			_, _ = fmt.Fprintf(stderr, "Warning: %s. Not every file was stored.\n", busyNotJudged)
+		}
 		if u.outages > 0 && pr.FailOnOutage() {
-			code = notJudgedByPolicy(stderr)
+			code = notJudgedByPolicy(stderr, u.busy)
+		} else if u.busy && f.onUploadError == "" && failed == u.outages {
+			_, _ = fmt.Fprintf(stderr, "Warning: %d file(s) were not stored; a busy OpenCTEM does not fail the build (set OPENCTEM_ON_UPLOAD_ERROR=fail to fail it)\n", failed)
+		} else if u.busy && f.onUploadError == "warn" {
+			_, _ = fmt.Fprintf(stderr, "Warning: %d file(s) were not stored; this job is not failed for it (--on-upload-error warn)\n", failed)
 		} else if f.onUploadError == "" && failed == u.outages {
 			_, _ = fmt.Fprintf(stderr, "Warning: %d file(s) were not stored: OpenCTEM could not be reached; an OpenCTEM outage does not fail the build (set OPENCTEM_ON_UPLOAD_ERROR=fail to fail it)\n", failed)
 		} else if f.onUploadError != "warn" {
@@ -188,22 +203,36 @@ func cmdUpload(ctx context.Context, args []string, stdout, stderr io.Writer, e e
 	// fails rather than passing on what did not arrive.
 	v, err := pr.Evaluate(ctx, failed)
 	if err != nil {
+		busy := platform.Busy(err)
+		gateError := "the OpenCTEM gate could not be reached"
+		if busy {
+			gateError = busyNotJudged
+		}
 		if code == gate.ExitPass && pr.FailOnOutage() && platform.Unreachable(err) {
-			_, _ = fmt.Fprintf(stderr, "Warning: the OpenCTEM gate could not be reached: %s\n", platform.Sanitize(err.Error()))
-			return notJudgedByPolicy(stderr)
+			_, _ = fmt.Fprintf(stderr, "Warning: %s: %s\n", gateError, platform.Sanitize(err.Error()))
+			return notJudgedByPolicy(stderr, busy)
+		}
+		if busy && outageOK(err) && code == gate.ExitPass {
+			_, _ = fmt.Fprintf(stderr, "Warning: %s: %s\nWarning: THE VERDICT IS NOT KNOWN: a busy OpenCTEM does not fail the build (set OPENCTEM_ON_UPLOAD_ERROR=fail to fail it)\n",
+				gateError, platform.Sanitize(err.Error()))
+			return gate.ExitPass
 		}
 		if outageOK(err) && code == gate.ExitPass {
 			_, _ = fmt.Fprintf(stderr, "Warning: the OpenCTEM gate could not be reached: %s\nWarning: THE VERDICT IS NOT KNOWN: an OpenCTEM outage does not fail the build (set OPENCTEM_ON_UPLOAD_ERROR=fail to fail it)\n",
 				platform.Sanitize(err.Error()))
 			return gate.ExitPass
 		}
-		return errf("the OpenCTEM gate could not be reached: %s", platform.Sanitize(err.Error()))
+		return errf("%s: %s", gateError, platform.Sanitize(err.Error()))
 	}
 	platform.WriteVerdict(stdout, v)
 	if code != gate.ExitPass {
 		return code
 	}
 	if failed > 0 && failed == u.outages && f.onUploadError == "" && outageOnlyFailure(v) {
+		if u.busy {
+			_, _ = fmt.Fprintf(stderr, "Warning: %s. Its verdict fails the run only for the files it had not received; that does not fail the build (set OPENCTEM_ON_UPLOAD_ERROR=fail to fail it)\n", busyNotJudged)
+			return gate.ExitPass
+		}
 		_, _ = fmt.Fprintln(stderr, "Warning: OpenCTEM fails the run only for the files it could not receive while it was down; an OpenCTEM outage does not fail the build (set OPENCTEM_ON_UPLOAD_ERROR=fail to fail it)")
 		return gate.ExitPass
 	}
@@ -466,8 +495,10 @@ type uploadJob struct {
 	// authErr: the run could not be opened (the token exchange failed);
 	// nothing was sent.
 	authErr error
-	// outages counts the files not stored because OpenCTEM was down.
+	// outages counts the files not stored because OpenCTEM was down or busy.
 	outages int
+	// busy: at least one of them because it stayed busy.
+	busy bool
 }
 
 // run uploads the files one by one and prints the receipt.
@@ -494,6 +525,7 @@ func (u *uploadJob) run(ctx context.Context, files []uploadFile) {
 			if platform.Unreachable(err) {
 				u.outages++
 			}
+			u.busy = u.busy || platform.Busy(err)
 		} else {
 			out.Stored, out.Receipt = true, rec
 			u.add(rec)

@@ -111,8 +111,9 @@ and replays it for a request with the same key and content, so:
   again; the receipt says "already uploaded to this run";
 - the same content named twice on one command line is sent once.
 
-Retries: `OPENCTEM_RETRIES` (default 3) and `OPENCTEM_UPLOAD_TIMEOUT`
-(default 5 minutes per request) as for `scan`.
+Retries: `OPENCTEM_RETRIES` (default 3), `OPENCTEM_UPLOAD_TIMEOUT`
+(default 5 minutes per request) and, for a busy platform,
+`OPENCTEM_GATE_WAIT` as for `scan`.
 
 The platform stores an upload and answers `202 Accepted` with an upload id;
 the command then waits for it to be applied (a bounded poll on the run, within
@@ -122,7 +123,8 @@ the platform's fixed reason code (for example `unreadable` or
 `report_out_of_scope`). If the wait ends first, the file is stored and the
 receipt is marked incomplete with zero counts; the verdict still judges it.
 With `--gate`, the verdict request waits up to `OPENCTEM_GATE_WAIT` (default
-10 minutes) while the run's uploads are still being applied.
+10 minutes) while the run's uploads are still being applied. The same budget covers
+any wait for a [busy platform](troubleshooting.md#openctem-is-busy) before it.
 
 ## Uploads are partial
 

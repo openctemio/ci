@@ -36,6 +36,9 @@ type status struct {
 	// OpenCTEM could not judge to fail. The gate job reads it here too, for
 	// when it cannot sign in itself. It can only make the gate stricter.
 	FailOnOutage bool `json:"fail_on_outage,omitempty"`
+	// Busy: the results were not uploaded because OpenCTEM stayed busy. The
+	// gate job only words its messages by it.
+	Busy bool `json:"busy,omitempty"`
 	// ErrorClass is the kind of failure of a scan that is not OK.
 	ErrorClass string `json:"error_class,omitempty"`
 	// Partial: the tool failed, and what it found before failing was

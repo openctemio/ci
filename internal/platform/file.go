@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"time"
 )
 
 // Limits of a scanner file sent as-is (UploadFile). They match the
@@ -204,12 +205,28 @@ func (r *Run) UploadFile(ctx context.Context, f File) (*FileReceipt, error) {
 	return out, nil
 }
 
-// sendFile repeats one file request after a transient failure.
+// sendFile sends one file request, waiting out a busy platform and repeating
+// it after another transient failure.
 func (r *Run) sendFile(ctx context.Context, tok, path, key string, f File) (*FileReceipt, error) {
+	cred, busy := runCredential{r}, 0
 	for attempt := 1; ; attempt++ {
+		began := time.Now()
 		rec, status, retryAfter, err := r.onceFile(ctx, tok, path, key, f)
 		if err == nil {
 			return rec, nil
+		}
+		if Busy(err) {
+			busy++
+			if !r.waitBusy(ctx, err, busy, time.Since(began), cred) {
+				return nil, err
+			}
+			next, rerr := cred.renew(ctx, tok)
+			if rerr != nil {
+				return nil, rerr
+			}
+			tok = next
+			attempt--
+			continue
 		}
 		again := retryable(kindUpload, status, transportErr(status, err)) ||
 			// The first request with this key is still being imported.
