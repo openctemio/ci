@@ -29,7 +29,7 @@ variables:
 openctem-iac:
   stage: test
   image:
-    name: ghcr.io/openctemio/ci-trivy:v0.7.1@sha256:03a842607bd7eb81bc98ff1e8a5ac857d3bcf5278ac7db6a55f8783ad863f57c
+    name: ghcr.io/openctemio/ci-trivy:v0.8.0@sha256:233fe61012dd6728c6c2a143e371f6ba4809a0f45fda77f6c4eb96a41f78a278
     entrypoint: [""]
   id_tokens:
     OPENCTEM_ID_TOKEN:

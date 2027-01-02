@@ -14,7 +14,7 @@
 // Needs an agent with Docker. Images are pinned by digest
 // (scripts/pin-images.sh rewrites them on a release).
 
-def ciImage = 'ghcr.io/openctemio/ci:v0.7.1@sha256:fc396b4ed997a78f769537944a71d195ec19cc66861352e09357aeae92dd1a0e'
+def ciImage = 'ghcr.io/openctemio/ci:v0.8.0@sha256:ff8024f2b5bb434af5ca61bb823132f32e2e4bd58e3f34936185ae1e8ae36025'
 
 def openctem(String image, String args) {
     // The job's token is bound for this call only (a fresh one each time)
