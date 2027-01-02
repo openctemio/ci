@@ -215,7 +215,7 @@ func (r *Run) sendFile(ctx context.Context, tok, path, key string, f File) (*Fil
 		if err == nil {
 			return rec, nil
 		}
-		if Busy(err) {
+		if r.waitsFor(err) {
 			busy++
 			if !r.waitBusy(ctx, err, busy, time.Since(began), cred) {
 				return nil, err

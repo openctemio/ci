@@ -125,6 +125,9 @@ receipt is marked incomplete with zero counts; the verdict still judges it.
 With `--gate`, the verdict request waits up to `OPENCTEM_GATE_WAIT` (default
 10 minutes) while the run's uploads are still being applied. The same budget covers
 any wait for a [busy platform](troubleshooting.md#openctem-is-busy) before it.
+GitLab CI, Bitbucket, CircleCI and Jenkins give a job one identity token. When
+that token would expire during the wait for the sign-in, the command stops
+before `OPENCTEM_GATE_WAIT` is used up and reports the change as not judged.
 
 ## Uploads are partial
 

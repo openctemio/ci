@@ -40,7 +40,7 @@ stages:
     jobs:
       - job: scan
         pool: { vmImage: ubuntu-latest }
-        timeoutInMinutes: 45
+        timeoutInMinutes: 60
         strategy:
           matrix:
             sast: { CAPABILITY: sast }

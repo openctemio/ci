@@ -122,3 +122,29 @@ func TestGivenUpNeverPrintsPass(t *testing.T) {
 		check(t, 2, code, stdout, stderr)
 	})
 }
+
+// A fault with Retry-After takes the outage path and its log names it.
+func TestFaultTakesTheOutagePath(t *testing.T) {
+	for _, tc := range []struct{ code, message, says string }{
+		{"CI_ISSUER_UNAVAILABLE", "the keys cannot be fetched", "cannot verify the CI provider's token"},
+		{"SERVICE_UNAVAILABLE", "CI uploads are not available right now", "is not accepting CI uploads"},
+	} {
+		h := setup(t)
+		h.env["OPENCTEM_RETRIES"] = "0"
+		h.p.retryAfter, h.p.downCode, h.p.downMessage = "30", tc.code, tc.message
+		if tc.code == "CI_ISSUER_UNAVAILABLE" {
+			h.p.down = http.StatusServiceUnavailable
+		} else {
+			h.p.downUploads = http.StatusServiceUnavailable
+		}
+		f := h.report("scan.sarif", sarifReport)
+		for _, args := range [][]string{{"scan", "--capability", "secrets"}, {"upload", f}} {
+			code, stdout, stderr := h.run(args...)
+			all := stdout + stderr
+			if code != 0 || !strings.Contains(all, tc.says) || !strings.Contains(all, "could not be reached") ||
+				strings.Contains(all, wantNotJudged) {
+				t.Fatalf("%s, %s: exit %d\n%s", tc.code, args[0], code, all)
+			}
+		}
+	}
+}

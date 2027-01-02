@@ -62,6 +62,7 @@ func cmdGate(ctx context.Context, args []string, stdout, stderr io.Writer, e env
 		cfg := platform.ConfigFromEnv(e.getenv)
 		cfg.Aggregate = true
 		cfg.UserAgent = "openctem-ci/" + Version
+		cfg.OnBusyWait = noteBusy(stderr)
 		if r, err := platform.New(cfg); err == nil {
 			pr = r
 			raw, name, err := repopolicy.Load(info.Workspace)

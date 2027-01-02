@@ -126,11 +126,19 @@ OpenCTEM is not shown again:
 
 - Busy is 429, 503 with `Retry-After`, or 503 `INGEST_PENDING`. Any other 5xx,
   and no connection, are an outage as before (`OPENCTEM_RETRIES`).
+- Two answers are faults although they carry `Retry-After`:
+  `CI_ISSUER_UNAVAILABLE` (the CI provider's token cannot be verified) and
+  `SERVICE_UNAVAILABLE` with `CI uploads are not available right now`. They
+  take the outage path, and the log says which of the two it was.
 - A busy answer to the sign-in, an upload, an upload poll or the verdict is
   waited out as `Retry-After` says (at most 2 minutes per wait; without it, the
   retry backoff) and does not use up a retry. All of one process's requests
   share one budget, `OPENCTEM_GATE_WAIT`, which counts the waits and the busy
   requests.
+  The log says so at the first wait and about once a minute after, so a job
+  stopped by its own time limit still shows that it was not judged yet.
+- With `OPENCTEM_GATE_WAIT=0` nothing is waited for: a busy answer is repeated
+  `OPENCTEM_RETRIES` times like any transient failure, then the job gives up.
 - The run token is renewed as usual. The identity token of the sign-in is
   renewed on GitHub and Azure DevOps when it would expire during a wait; other
   providers give a job one token, so the job stops waiting instead of sending

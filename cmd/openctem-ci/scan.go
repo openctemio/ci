@@ -386,6 +386,7 @@ func (s *scanJob) openRun() error {
 	cfg := platform.ConfigFromEnv(s.e.getenv)
 	cfg.Aggregate = s.f.aggregate
 	cfg.UserAgent = "openctem-ci/" + Version
+	cfg.OnBusyWait = noteBusy(s.stderr)
 	pr, err := platform.New(cfg)
 	if err != nil {
 		if tenant == "" {

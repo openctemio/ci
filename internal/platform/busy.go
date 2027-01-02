@@ -5,6 +5,9 @@ package platform
 // for it, within one budget for all its requests (sign-in, upload and
 // verdict; Config.GateWait). A busy answer does not use up a retry. When the
 // budget is spent the change is not judged yet.
+//
+// A fault is not busy, even when it says when to ask again (fault): the
+// platform cannot do the work, so the outage path applies.
 
 import (
 	"context"
@@ -20,12 +23,45 @@ import (
 // is sent again is renewed.
 const tokenMargin = 30 * time.Second
 
+// fault names the replies that carry Retry-After but report something broken
+// rather than a busy platform; "" for any other reply.
+func fault(e *StatusError) string {
+	switch {
+	case e.Code == codeIssuerUnavailable:
+		return "OpenCTEM cannot verify the CI provider's token"
+	// A platform at capacity answers with the same code: only the message
+	// differs.
+	case e.Code == codeUnavailable && strings.HasSuffix(e.Message, msgUploadsUnavailable):
+		return "OpenCTEM is not accepting CI uploads (uploads unavailable)"
+	}
+	return ""
+}
+
+// The platform's replies that report a fault.
+const (
+	codeIssuerUnavailable = "CI_ISSUER_UNAVAILABLE"
+	codeUnavailable       = "SERVICE_UNAVAILABLE"
+	msgUploadsUnavailable = "CI uploads are not available right now"
+)
+
+// waitsFor reports whether a request answered with err is sent again under
+// the wait budget. With no budget (OPENCTEM_GATE_WAIT=0) a busy reply gets
+// the short retries of any transient failure; an upload still being applied
+// is asked for once.
+func (r *Run) waitsFor(err error) bool {
+	var se *StatusError
+	if !Busy(err) || !errors.As(err, &se) {
+		return false
+	}
+	return r.cfg.gateWait() > 0 || se.Code == codeIngestPend
+}
+
 // Busy reports whether err is the platform saying it is busy. An error a Run
 // returns that is Busy means the job stopped waiting for it. Every Busy
 // error is also Unreachable.
 func Busy(err error) bool {
 	var se *StatusError
-	if !errors.As(err, &se) {
+	if !errors.As(err, &se) || fault(se) != "" {
 		return false
 	}
 	switch se.Status {
@@ -60,11 +96,21 @@ func (r *Run) waitBusy(ctx context.Context, err error, n int, took time.Duration
 		wait = max(backoff(n, se.RetryAfter), time.Second)
 	}
 	r.busyMu.Lock()
-	ok := r.busySpent+took+wait <= r.cfg.gateWait() && cred.outlives(time.Now().Add(wait))
+	spent := r.busySpent
+	ok := spent+took+wait <= r.cfg.gateWait() && cred.outlives(time.Now().Add(wait))
+	note := ok && r.cfg.OnBusyWait != nil && spent >= r.busyNoteAt
 	if ok {
 		r.busySpent += took + wait
 	}
+	if note {
+		r.busyNoteAt = (spent/time.Minute + 1) * time.Minute
+	}
 	r.busyMu.Unlock()
+	if note {
+		// Said while waiting, so a job stopped by its own time limit has it
+		// in its log.
+		r.cfg.OnBusyWait(spent, r.cfg.gateWait())
+	}
 	return ok && sleep(ctx, wait) == nil
 }
 

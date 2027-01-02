@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -21,6 +22,7 @@ type busyAnswer struct {
 	status     int
 	retryAfter string
 	code       string
+	message    string // default "try again later"
 }
 
 // busyServer answers each path with its queued busy answers, or with
@@ -63,7 +65,7 @@ func (s *busyServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Retry-After", a.retryAfter)
 		}
 		w.WriteHeader(a.status)
-		_, _ = fmt.Fprintf(w, `{"code":%q,"message":"try again later"}`, a.code)
+		_, _ = fmt.Fprintf(w, `{"code":%q,"message":%q}`, a.code, cmp.Or(a.message, "try again later"))
 		return
 	}
 	switch key {
@@ -209,11 +211,47 @@ func TestBusyWaitsWithinTheBudget(t *testing.T) {
 			t.Fatalf("waits %v, want a growing backoff within 2m", w)
 		}
 	})
-	t.Run("told not to wait", func(t *testing.T) {
-		s := &busyServer{always: map[string]busyAnswer{"results": {status: 429, retryAfter: "1"}}}
+	t.Run("told not to wait keeps the short retries", func(t *testing.T) {
+		busy := busyAnswer{status: 429, retryAfter: "1"}
+		for _, path := range []string{"exchange", "results", "evaluate"} {
+			s := &busyServer{always: map[string]busyAnswer{path: busy}}
+			r := busyRun(t, s, ProviderGitLab, time.Hour, func(c *Config) { c.GateWait = -1 })
+			_, err := r.Upload(ctx, emptyReport)
+			if path == "evaluate" {
+				_, err = r.Evaluate(ctx, 0)
+			}
+			if !Busy(err) || len(takeWaits()) != 3 || s.calls[path] != 4 {
+				t.Fatalf("%s: %v, %d requests, want the request and three retries", path, err, s.calls[path])
+			}
+		}
+		s := &busyServer{always: map[string]busyAnswer{"results": busy}}
 		r := busyRun(t, s, ProviderGitLab, time.Hour, func(c *Config) { c.GateWait = -1 })
-		if _, err := r.Upload(ctx, emptyReport); !Busy(err) || len(takeWaits()) != 0 || s.calls["results"] != 1 {
-			t.Fatalf("upload: %v, %d requests", err, s.calls["results"])
+		if _, err := r.UploadFile(ctx, writeFile(t, "{}")); !Busy(err) || s.calls["results"] != 4 {
+			t.Fatalf("file: %v, %d requests", err, s.calls["results"])
+		}
+	})
+	t.Run("told not to wait asks once while uploads are applied", func(t *testing.T) {
+		s := &busyServer{always: map[string]busyAnswer{"evaluate": {status: 503, retryAfter: "5", code: "INGEST_PENDING"}}}
+		r := busyRun(t, s, ProviderGitLab, time.Hour, func(c *Config) { c.GateWait = -1 })
+		if _, err := r.Evaluate(ctx, 0); !Busy(err) || s.calls["evaluate"] != 1 {
+			t.Fatalf("verdict: %v, %d requests", err, s.calls["evaluate"])
+		}
+	})
+	t.Run("the log says it while it waits", func(t *testing.T) {
+		busy := busyAnswer{status: 429, retryAfter: "20"}
+		s := &busyServer{always: map[string]busyAnswer{"results": busy}}
+		var notes []time.Duration
+		r := busyRun(t, s, ProviderGitLab, time.Hour, func(c *Config) {
+			c.GateWait = 3 * time.Minute
+			c.OnBusyWait = func(waited, _ time.Duration) { notes = append(notes, waited) }
+		})
+		if _, err := r.Upload(ctx, emptyReport); !Busy(err) {
+			t.Fatalf("upload: %v", err)
+		}
+		takeWaits()
+		// At the first wait, then about once a minute.
+		if len(notes) < 3 || len(notes) > 4 || notes[0] != 0 {
+			t.Fatalf("notes at %v", notes)
 		}
 	})
 	t.Run("a file upload", func(t *testing.T) {
@@ -277,4 +315,34 @@ func TestBusyRenewsTheWorkloadToken(t *testing.T) {
 			t.Fatalf("run tokens %v, want a renewed one after the wait", len(s.bearers))
 		}
 	})
+}
+
+// A fault of the platform's own that comes with Retry-After is an outage,
+// not a busy platform: today's few retries, and the error names it.
+func TestFaultWithRetryAfterIsNotBusy(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		path string
+		busyAnswer
+		says string
+	}{
+		{"exchange", busyAnswer{503, "30", "CI_ISSUER_UNAVAILABLE", "the keys cannot be fetched"},
+			"cannot verify the CI provider's token"},
+		{"results", busyAnswer{503, "30", "SERVICE_UNAVAILABLE", "CI uploads are not available right now"},
+			"is not accepting CI uploads"},
+	} {
+		s := &busyServer{always: map[string]busyAnswer{tc.path: tc.busyAnswer}}
+		r := busyRun(t, s, ProviderGitLab, time.Hour, nil)
+		_, err := r.Upload(ctx, emptyReport)
+		if err == nil || Busy(err) || !Unreachable(err) || !strings.Contains(err.Error(), tc.says) {
+			t.Fatalf("%s: %v, want an outage that says %q", tc.code, err, tc.says)
+		}
+		if w := takeWaits(); len(w) != 3 || s.calls[tc.path] != 4 {
+			t.Fatalf("%s: %d requests, waits %v, want three retries", tc.code, s.calls[tc.path], w)
+		}
+	}
+	// The same code from a full server is busy.
+	if !Busy(&StatusError{Status: 503, Code: "SERVICE_UNAVAILABLE", RetryAfter: "3", Message: "Server at capacity, please retry later"}) {
+		t.Fatal("a server at capacity is busy")
+	}
 }

@@ -83,7 +83,7 @@ func (r *Run) awaitUpload(ctx context.Context, id string, out pollReply) (bool, 
 			status, retryAfter, e = r.getOnce(ctx, tok, runPath(runID, "results/"+url.PathEscape(id))+"?wait="+strconv.Itoa(int(pollWait/time.Second)), out)
 			return e
 		})
-		if Busy(err) {
+		if r.waitsFor(err) {
 			// A busy poll is not a failure. onRun renews the run token.
 			busy++
 			if !r.waitBusy(ctx, err, busy, time.Since(began), runCredential{r}) {

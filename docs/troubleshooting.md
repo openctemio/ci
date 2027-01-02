@@ -142,6 +142,28 @@ not fail for it (exit 0; findings over `OPENCTEM_FAIL_ON` still exit 1); with
 the job again later, or raise `OPENCTEM_GATE_WAIT` (and the CI job's own time
 limit).
 
+A message that says OpenCTEM `cannot verify the CI provider's token` or `is not
+accepting CI uploads` is a fault, not a busy platform: it is not waited for and
+is handled as an outage. Tell your OpenCTEM administrator.
+
+### Job time limits
+
+A job that waits runs longer, up to `OPENCTEM_GATE_WAIT` (10 minutes) more for
+each `openctem-ci` process. A job stopped by its own time limit is reported by
+the CI system as failed or cancelled, and its log already says that it was
+waiting. The reusable GitHub workflow and the pipelines in
+[`examples/`](../examples/) leave room for the default. Check these limits
+yourself:
+
+- GitLab CI: the templates set none, so the project's job timeout applies (1
+  hour by default).
+- GitHub, your own job with several capabilities: each capability waits on its
+  own, so leave room in `timeout-minutes` for each.
+- CircleCI: the plan's maximum job run time, and `no_output_timeout` (10
+  minutes by default; a waiting job writes a line every few minutes at most).
+- Jenkins, Azure Pipelines and Bitbucket: a pipeline you wrote keeps its own
+  limit.
+
 ## Untrusted certificate
 
 `the job does not trust OpenCTEM's TLS certificate` (exit 2): OpenCTEM, or a

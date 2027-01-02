@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -50,6 +52,8 @@ type fakePlatform struct {
 	failOnOutage bool
 	// retryAfter is sent with the forced statuses (a busy platform).
 	retryAfter string
+	// downCode and downMessage are the error body of the forced statuses.
+	downCode, downMessage string
 }
 
 func (f *fakePlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -62,7 +66,7 @@ func (f *fakePlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Retry-After", f.retryAfter)
 		}
 		w.WriteHeader(max(f.down, f.downUploads, f.downEvaluate))
-		_, _ = w.Write([]byte(`{"message":"Service Unavailable"}`))
+		_, _ = fmt.Fprintf(w, `{"code":%q,"message":%q}`, f.downCode, cmp.Or(f.downMessage, "Service Unavailable"))
 		return
 	}
 	switch {

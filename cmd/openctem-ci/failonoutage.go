@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/openctemio/ci/internal/gate"
 )
@@ -10,6 +11,16 @@ import (
 // busyNotJudged is how a job says that it stopped waiting for a busy
 // OpenCTEM: the change has no verdict, so the log never says it passed.
 const busyNotJudged = "Not judged yet: OpenCTEM is busy"
+
+// noteBusy says in the log that the job is waiting for a busy OpenCTEM, so a
+// job stopped by its own time limit does not end without a word about the
+// verdict.
+func noteBusy(w io.Writer) func(waited, budget time.Duration) {
+	return func(waited, budget time.Duration) {
+		_, _ = fmt.Fprintf(w, "OpenCTEM is busy: waiting for it, up to %s in all (%s so far). This change is not judged yet.\n",
+			budget, waited.Round(time.Second))
+	}
+}
 
 // notJudgedByPolicy ends a job that OpenCTEM could not judge in an
 // organization whose gate policy does not let that pass. The exit code is the

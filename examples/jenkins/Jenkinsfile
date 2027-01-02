@@ -45,7 +45,7 @@ def dockerRun(String image, String args) {
 
 pipeline {
     agent any
-    options { timeout(time: 45, unit: 'MINUTES') }
+    options { timeout(time: 70, unit: 'MINUTES') }
     environment {
         OPENCTEM_API_URL = ''   // e.g. https://openctem.example.com
         OPENCTEM_TENANT_ID = '' // your OpenCTEM organization id; empty: scan only

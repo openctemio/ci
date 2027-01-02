@@ -137,6 +137,7 @@ func cmdUpload(ctx context.Context, args []string, stdout, stderr io.Writer, e e
 	cfg := platform.ConfigFromEnv(e.getenv)
 	cfg.Aggregate = f.aggregate
 	cfg.UserAgent = "openctem-ci/" + Version
+	cfg.OnBusyWait = noteBusy(stderr)
 	pr, err := platform.New(cfg)
 	if err != nil {
 		rerr := reportingError(err, nonEmpty(cfg.IDTokenVar, platform.DefaultIDTokenVar))

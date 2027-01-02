@@ -127,6 +127,9 @@ type Config struct {
 	// and verdict, including the wait at evaluate for the run's uploads to
 	// be applied (default 10m; negative: do not wait).
 	GateWait time.Duration
+	// OnBusyWait is told at the first wait for a busy platform and about
+	// once a minute after: how long the job has waited, and its budget.
+	OnBusyWait func(waited, budget time.Duration)
 	// Getenv reads the environment.
 	Getenv func(string) string
 }
@@ -284,6 +287,8 @@ type Run struct {
 	// own lock: the sign-in waits with mu held.
 	busyMu    sync.Mutex
 	busySpent time.Duration
+	// busyNoteAt is the waited time at which OnBusyWait is told next.
+	busyNoteAt time.Duration
 }
 
 // SetRepoPolicy sends the repository file's gate settings with the verdict
@@ -563,6 +568,9 @@ type StatusError struct {
 }
 
 func (e *StatusError) Error() string {
+	if f := fault(e); f != "" {
+		return fmt.Sprintf("status %d: %s (%s)", e.Status, f, e.Message)
+	}
 	if e.Message == "" {
 		return fmt.Sprintf("status %d", e.Status)
 	}
@@ -670,7 +678,7 @@ func (r *Run) do(ctx context.Context, kind requestKind, cred credential, bearer,
 	for attempt := 1; ; attempt++ {
 		began := time.Now()
 		status, retryAfter, err := r.once(ctx, timeout, bearer, path, b, encoding, out)
-		if Busy(err) {
+		if r.waitsFor(err) {
 			busy++
 			if !r.waitBusy(ctx, err, busy, time.Since(began), cred) {
 				return err
